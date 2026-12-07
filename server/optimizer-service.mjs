@@ -8,6 +8,11 @@ import { readUpstreamJson } from './http-json.mjs';
 const VALIDATE = 'google-validate';
 const LIVE = 'google-live';
 const GOOGLE_MODES = [VALIDATE, LIVE];
+const GOOGLE_ERROR_STATUSES = new Set([
+  'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND', 'ALREADY_EXISTS',
+  'PERMISSION_DENIED', 'UNAUTHENTICATED', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'ABORTED',
+  'OUT_OF_RANGE', 'UNIMPLEMENTED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS',
+]);
 
 function providerError(message, code) {
   return new PlanningError(message, { status: 502, code });
@@ -45,8 +50,13 @@ export function createOptimizerService({ schedule, auth, mode, fetcher = fetch }
         throw providerError('Google did not return a complete response. The upstream outcome may be unknown.', 'GOOGLE_OUTCOME_UNKNOWN');
       }
       if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw providerError(`Google Route Optimization returned HTTP ${response.status}.`, 'GOOGLE_REQUEST_FAILED');
+        const data = await readUpstreamJson(response, 16 * 1024).catch(() => null);
+        const status = data?.error?.status;
+        const providerStatus = GOOGLE_ERROR_STATUSES.has(status) ? status : undefined;
+        console.error('Google Route Optimization request failed', response.status, providerStatus ?? '-');
+        const error = providerError(`Google Route Optimization returned HTTP ${response.status}.`, 'GOOGLE_REQUEST_FAILED');
+        error.providerStatus = providerStatus;
+        throw error;
       }
       try {
         return await readUpstreamJson(response, 4 * 1024 * 1024);
@@ -75,17 +85,15 @@ export function createOptimizerService({ schedule, auth, mode, fetcher = fetch }
       checkFields(input, ['mode', 'authorized', 'basis'], 'run');
       const solverMode = input.mode;
       requirePlanning(typeof solverMode === 'string' && Object.hasOwn(solvers, solverMode), 'Choose a supported solver mode.');
-      requirePlanning(!Object.hasOwn(input, 'authorized') || typeof input.authorized === 'boolean', 'authorized must be a boolean.');
-      if (solverMode === LIVE) {
-        if (input.authorized !== true) {
-          throw new PlanningError('Confirm this Google solve with authorized: true.', { code: 'CONSENT_REQUIRED' });
-        }
-      }
-      const { state, basis } = schedule.snapshot();
-      if (solverMode === LIVE || Object.hasOwn(input, 'basis')) requireCurrentBasis(input.basis, basis);
       if (GOOGLE_MODES.includes(solverMode) && !auth.configured) {
         throw new PlanningError('Configure a Google project and OAuth credentials first.', { status: 503, code: 'GOOGLE_NOT_CONFIGURED' });
       }
+      requirePlanning(!Object.hasOwn(input, 'authorized') || typeof input.authorized === 'boolean', 'authorized must be a boolean.');
+      if (solverMode === LIVE && input.authorized !== true) {
+        throw new PlanningError('Confirm this Google solve with authorized: true.', { code: 'CONSENT_REQUIRED' });
+      }
+      const { state, basis } = schedule.snapshot();
+      if (solverMode === LIVE || Object.hasOwn(input, 'basis')) requireCurrentBasis(input.basis, basis);
       requirePlanning(solvers[solverMode], 'Local Sandbox Preview Solver requires sandbox mode without Google credentials.');
       const plan = buildOptimization(state, { validateOnly: solverMode === VALIDATE });
       requirePlanning(plan.canRun, 'Resolve planning exclusions before running a preview.');

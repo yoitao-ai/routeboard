@@ -12,6 +12,7 @@ const types = new Map([
   ['.webp', 'image/webp'], ['.avif', 'image/avif'], ['.gif', 'image/gif'],
   ['.ico', 'image/x-icon'], ['.woff2', 'font/woff2'],
 ]);
+const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
 
 function httpError(status, code, message) {
   return new PlanningError(message, { status, code });
@@ -38,12 +39,15 @@ function setHeaders(req, res, { host, allowedOrigin }) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Vary', 'Origin');
-  const authority = req.headers.host?.toLowerCase();
+  const requestHost = req.headers.host?.toLowerCase();
+  const authority = requestHost === '::1' ? '[::1]' : requestHost;
   const hostName = authority?.match(/^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::\d{1,5})?$/)?.[1];
-  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
-  const allowedHost = allowedOrigin ? new URL(allowedOrigin).host === authority : false;
-  if (!hostName || (!allowedHost && hostName !== (host.includes(':') ? `[${host}]` : host)
-    && !(loopback && ['127.0.0.1', 'localhost', '[::1]'].includes(hostName)))) {
+  const bindHost = host.includes(':') ? `[${host}]` : host;
+  const wildcard = host === '0.0.0.0' || host === '::';
+  const matchesBind = !wildcard && hostName === bindHost;
+  const localHost = loopbackHosts.includes(hostName) && (wildcard || loopbackHosts.includes(bindHost));
+  const allowedHost = allowedOrigin && new URL(allowedOrigin).host === authority;
+  if (!hostName || !(matchesBind || localHost || allowedHost)) {
     throw httpError(403, 'FORBIDDEN_HOST', 'Host is not allowed.');
   }
   const origin = req.headers.origin;
@@ -76,9 +80,10 @@ export function createRouter({ config, schedule, optimizer, webRoot }) {
   ]);
 
   return async (req, res) => {
+    let path;
     try {
       setHeaders(req, res, config);
-      const path = pathFrom(req.url);
+      path = pathFrom(req.url);
       if (path === '/api' || path.startsWith('/api/')) {
         const endpoint = api.get(path);
         if (!endpoint) throw httpError(404, 'NOT_FOUND', 'Endpoint not found.');
@@ -118,13 +123,15 @@ export function createRouter({ config, schedule, optimizer, webRoot }) {
       res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': body.length });
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch (error) {
+      const expected = error instanceof PlanningError;
+      if (!expected) console.error('Unhandled request error', req.method, path ?? '-', error);
       if (res.destroyed) return;
-      if (!req.complete || error.status === 413) {
+      if (!req.complete || (expected && error.status === 413)) {
         res.setHeader('Connection', 'close');
         req.resume();
       }
-      const problem = error instanceof PlanningError ? error : httpError(500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
-      json(res, problem.status, { error: { code: problem.code, message: problem.message } });
+      const problem = expected ? error : httpError(500, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
+      json(res, problem.status, { error: { code: problem.code, message: problem.message, status: problem.providerStatus } });
     }
   };
 }

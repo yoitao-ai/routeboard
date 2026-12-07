@@ -249,6 +249,8 @@ All errors use the same JSON envelope.
 | 502 | `GOOGLE_AUTH_ERROR`, `GOOGLE_REQUEST_FAILED`, `GOOGLE_INVALID_RESPONSE`, `GOOGLE_OUTCOME_UNKNOWN` | OAuth, Google, response validation, or network failure. No automatic replay. |
 | 503 | `GOOGLE_NOT_CONFIGURED` | Google solvers require server-side credentials. |
 
+`GOOGLE_REQUEST_FAILED` can include an `error.status` field containing a recognized Google status such as `INVALID_ARGUMENT`. The response omits Google's error message and details.
+
 ## Dispatch workflow
 
 1. **Fleet and setup.** Load health and state. Use the supported modes, drivers, routing setup, and job records returned by the server. Save edits with PATCH. Keep data from the last successful response if an edit fails.

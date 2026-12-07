@@ -206,5 +206,5 @@ export type ErrorCode =
   | 'NOT_FOUND' | 'METHOD_NOT_ALLOWED' | 'INTERNAL_ERROR';
 
 export interface ErrorResponse {
-  error: { code: ErrorCode; message: string };
+  error: { code: ErrorCode; message: string; status?: string };
 }

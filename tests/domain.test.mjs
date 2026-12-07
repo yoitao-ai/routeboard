@@ -77,10 +77,11 @@ test('warehouse pickup time is part of the earliest feasible delivery', () => {
 });
 
 test('exact lock narrows the delivery window and limits the driver', () => {
-  const { jobs, drivers, setup } = createSandboxData();
-  const job = { ...jobs[0], assignedDriverId: drivers[0].id, lockedStartSeconds: 32_400 };
+  const state = createSandboxData();
+  const [job] = state.jobs;
+  Object.assign(job, { assignedDriverId: 'driver-1', lockedStartSeconds: 32_400 });
   assert.deepEqual(deliveryWindow(job), { start: 32_400, end: 32_400 });
-  assert.deepEqual(driverConflicts(job, drivers[1], setup), ['DRIVER_PIN']);
+  assert.deepEqual(buildOptimization(state).jobs.find(item => item.job.id === job.id).allowed, ['driver-1']);
 });
 
 test('duplicate driver IDs, invalid coordinates and impossible shifts fail validation', () => {

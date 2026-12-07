@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRouteboard } from '../server.mjs';
+import { createRouter } from '../server/router.mjs';
 import { timestamp } from '../shared/domain.mjs';
 import { buildOptimization } from '../shared/optimizer.mjs';
 import { createSandboxData } from '../shared/sandbox-data.mjs';
@@ -12,11 +13,15 @@ import { solveSandbox } from '../shared/sandbox-solver.mjs';
 
 const googleEnv = { GOOGLE_CLOUD_PROJECT: 'example-project', GOOGLE_ACCESS_TOKEN: 'test-token' };
 
-async function start(t, options = {}) {
-  const { server } = await createRouteboard({ env: {}, ...options });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+async function listen(t, server, host) {
+  await new Promise(resolve => server.listen(0, host, resolve));
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
-  const port = server.address().port;
+  return server.address().port;
+}
+
+async function start(t, options = {}) {
+  const { server, config } = await createRouteboard({ env: {}, ...options });
+  const port = await listen(t, server, config.host);
   const origin = `http://127.0.0.1:${port}`;
   return {
     port,
@@ -166,13 +171,18 @@ test('prepare still displays exclusions when the request cannot run', async t =>
   assert.equal((await api('/api/optimize/run', { mode: 'sandbox-heuristic' })).status, 400);
 });
 
-test('Google requires configuration and explicit live authorization', async t => {
+test('Google reports missing credentials before checking live authorization or basis', async t => {
   const { api } = await start(t);
-  const unavailable = await api('/api/optimize/run', { mode: 'google-validate' });
-  assert.equal(unavailable.status, 503);
-  assert.equal(unavailable.data.error.code, 'GOOGLE_NOT_CONFIGURED');
-  const unconfirmed = await api('/api/optimize/run', { mode: 'google-live' });
-  assert.equal(unconfirmed.data.error.code, 'CONSENT_REQUIRED');
+  for (const input of [
+    { mode: 'google-validate' },
+    { mode: 'google-live' },
+    { mode: 'google-live', authorized: true },
+    { mode: 'google-live', authorized: true, basis: 'invalid' },
+  ]) {
+    const unavailable = await api('/api/optimize/run', input);
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.data.error.code, 'GOOGLE_NOT_CONFIGURED');
+  }
 });
 
 test('Google VALIDATE_ONLY sends one mocked API request and yields no proposal', async t => {
@@ -204,6 +214,9 @@ test('authorized Google live solve verifies basis and parses the mocked provider
   } });
   const prepared = await api('/api/optimize/prepare', {});
   const { basis } = prepared.data;
+  const unconfirmed = await api('/api/optimize/run', { mode: 'google-live', basis });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(unconfirmed.data.error.code, 'CONSENT_REQUIRED');
   const stale = await api('/api/optimize/run', { mode: 'google-live', basis: 'f'.repeat(64), authorized: true });
   assert.equal(stale.data.error.code, 'STALE_PROPOSAL');
   assert.equal(requestCount, 0);
@@ -218,17 +231,50 @@ test('authorized Google live solve verifies basis and parses the mocked provider
   assert.equal(requestCount, 1);
 });
 
-test('a Google failure is reported without leaking upstream text or retrying', async t => {
+test('a Google failure logs and returns its canonical status without leaking details or retrying', async t => {
+  const log = t.mock.method(console, 'error', () => {});
   let requestCount = 0;
   const { api } = await start(t, { env: googleEnv, fetcher() {
     requestCount++;
-    return Response.json({ error: { message: 'private provider detail' } }, { status: 403 });
+    return Response.json({ error: { status: 'PERMISSION_DENIED', message: 'Bearer test-token' } }, { status: 403 });
   } });
   const result = await api('/api/optimize/run', { mode: 'google-validate' });
   assert.equal(result.status, 502);
   assert.equal(result.data.error.code, 'GOOGLE_REQUEST_FAILED');
-  assert.doesNotMatch(result.data.error.message, /private/);
+  assert.equal(result.data.error.status, 'PERMISSION_DENIED');
+  assert.doesNotMatch(JSON.stringify(result.data), /test-token/);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [['Google Route Optimization request failed', 403, 'PERMISSION_DENIED']]);
   assert.equal(requestCount, 1);
+});
+
+test('Google failures discard unknown status text and cancel oversized error bodies', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  let chunks = 0;
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(8 * 1024));
+      if (++chunks === 8) controller.close();
+    },
+    cancel() { cancelled = true; },
+  });
+  const responses = [
+    Response.json({ error: { status: 'PRIVATE_ACCOUNT_ID' } }, { status: 403 }),
+    new Response(body, { status: 403 }),
+  ];
+  const { api } = await start(t, { env: googleEnv, fetcher: () => responses.shift() });
+  for (let i = 0; i < 2; i++) {
+    const result = await api('/api/optimize/run', { mode: 'google-validate' });
+    assert.equal(result.status, 502);
+    assert.equal(result.data.error.code, 'GOOGLE_REQUEST_FAILED');
+    assert.equal(result.data.error.status, undefined);
+  }
+  assert.equal(cancelled, true);
+  assert.ok(chunks >= 3 && chunks <= 4, `Pulled ${chunks} chunks`);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['Google Route Optimization request failed', 403, '-'],
+    ['Google Route Optimization request failed', 403, '-'],
+  ]);
 });
 
 test('a pending Google solve cannot overwrite an intervening edit', async t => {
@@ -346,6 +392,42 @@ test('CORS permits the configured origin and rejects arbitrary browser origins a
   const ok = await raw(port, '/api/state');
   assert.equal(ok.headers['x-content-type-options'], 'nosniff');
   assert.match(ok.headers['content-security-policy'], /frame-ancestors 'none'/);
+});
+
+test('wildcard binds accept loopback hosts and require a configured origin for other hosts', async t => {
+  for (const host of ['0.0.0.0', '::']) {
+    const { port } = await start(t, { env: { ROUTEBOARD_HOST: host } });
+    for (const authority of [`127.0.0.1:${port}`, `localhost:${port}`, '::1', `[::1]:${port}`]) {
+      assert.equal((await raw(port, '/', { headers: { Host: authority } })).status, 200, authority);
+    }
+    for (const authority of ['unknown.example.test', `0.0.0.0:${port}`, `[::]:${port}`]) {
+      const denied = await raw(port, '/', { headers: { Host: authority } });
+      assert.equal(denied.status, 403, authority);
+      assert.equal(JSON.parse(denied.body).error.code, 'FORBIDDEN_HOST');
+    }
+  }
+  const allowed = 'https://dispatch.example.test:8443';
+  const { port } = await start(t, { env: { ROUTEBOARD_HOST: '0.0.0.0', ROUTEBOARD_ALLOWED_ORIGIN: allowed } });
+  const publicHost = await raw(port, '/', { headers: { Host: 'dispatch.example.test:8443', Origin: allowed } });
+  assert.equal(publicHost.status, 200);
+  assert.equal(publicHost.headers['access-control-allow-origin'], allowed);
+  const wrongPort = await raw(port, '/', { headers: { Host: 'dispatch.example.test', Origin: allowed } });
+  assert.equal(wrongPort.status, 403);
+});
+
+test('unexpected request errors are logged and return a generic JSON 500', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const error = new Error('private implementation detail');
+  const host = '127.0.0.1';
+  const router = createRouter({ config: { host }, schedule: { read() { throw error; } }, optimizer: {} });
+  const port = await listen(t, createServer(router), host);
+  const response = await raw(port, '/api/state?private=query');
+  assert.equal(response.status, 500);
+  assert.match(response.headers['content-type'], /^application\/json/);
+  assert.deepEqual(JSON.parse(response.body), {
+    error: { code: 'INTERNAL_ERROR', message: 'An unexpected server error occurred.' },
+  });
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [['Unhandled request error', 'GET', '/api/state', error]]);
 });
 
 test('routing errors use structured JSON and return correct allowed methods', async t => {

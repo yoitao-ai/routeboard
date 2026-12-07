@@ -75,7 +75,6 @@ export function driverIsFixed(job) {
 export function driverConflicts(job, driver, setup) {
   const reasons = [];
   if (!driver.onDuty) reasons.push('DRIVER_OFF_DUTY');
-  if (driverIsFixed(job) && job.assignedDriverId !== driver.id) reasons.push('DRIVER_PIN');
   if (VEHICLE_CLASSES.indexOf(driver.vehicleClass) < VEHICLE_CLASSES.indexOf(job.minVehicleClass)) {
     reasons.push('VEHICLE_CLASS');
   }
