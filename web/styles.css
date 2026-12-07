@@ -205,7 +205,7 @@ button.legend-item.is-active { background: var(--ink); color: #fff; }
 .map.is-panning { cursor: grabbing; }
 .map-bg { fill: transparent; }
 .grid-line { stroke: #e4e8ee; stroke-width: 1; }
-.grid-label { fill: #8a94a3; font: 13px var(--mono); }
+.grid-label { fill: #5d6878; font: 13px var(--mono); }
 .route { fill: none; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; cursor: pointer; transition: opacity 0.15s; }
 .route.is-focused { stroke-width: 8; }
 .preview-halo { fill: none; stroke: #fff; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; }
@@ -267,7 +267,7 @@ button.legend-item.is-active { background: var(--ink); color: #fff; }
 .tl-route-span.is-preview { height: 0; opacity: 0.8; border-top: 2px dashed; background: none; }
 .tl-block {
   position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 3px; min-width: 6px;
-  padding: 0 4px; border: 0; border-radius: 3px; background: var(--route); color: #fff;
+  padding: 0 4px; border: 0; border-radius: 3px; background: var(--route); color: var(--route-ink, #fff);
   font: 600 11px var(--sans); text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap;
 }
 .tl-block-label { overflow: hidden; text-overflow: ellipsis; }
@@ -285,6 +285,7 @@ button.legend-item.is-active { background: var(--ink); color: #fff; }
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); font: inherit; color: inherit; text-align: left; cursor: pointer;
 }
 .week-day:hover { border-color: #b7c0cc; }
+.week-day:disabled { opacity: 0.6; cursor: progress; }
 .week-day.is-active { border-color: var(--ink); box-shadow: inset 0 3px 0 var(--ink); cursor: default; }
 .week-head { display: flex; justify-content: space-between; width: 100%; }
 .week-counts { font-size: 18px; font-weight: 600; }

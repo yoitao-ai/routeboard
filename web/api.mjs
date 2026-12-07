@@ -1,3 +1,5 @@
+import { formatClockInput, parseClockInput } from './geometry.mjs';
+
 /**
  * Same-origin client for the dispatch API plus the pure helpers that shape its requests and labels.
  * See docs/FRONTEND_CONTRACT.md for the request and response contracts.
@@ -109,6 +111,37 @@ export function buildJobPatch(job, form, effectiveDriverId = null) {
   for (const [key, value] of Object.entries(next)) if (job[key] !== value) patch[key] = value;
   return { patch: Object.keys(patch).length > 1 ? patch : null };
 }
+
+const isProtected = job => job.driverPinned || job.lockedStartSeconds !== null || job.lockedSequence !== null;
+
+/**
+ * Driver shown and sent while the dispatcher has not picked one explicitly. Adding the first pin or
+ * lock to a routed job keeps the timeline's effective driver, not a stale stored manual driver
+ * (docs/FRONTEND_CONTRACT.md: "get the driver from its route or the timeline").
+ */
+export function defaultDriverFor(job, formProtected, effectiveDriverId) {
+  if (formProtected && !isProtected(job) && effectiveDriverId) return effectiveDriverId;
+  return job.assignedDriverId ?? '';
+}
+
+/** Initial string values of the Edit / Pin & Lock form. Whole-second locks keep their seconds. */
+export const jobEditorDefaults = job => ({
+  assignedDriverId: job.assignedDriverId ?? '', driverChosen: false, driverPinned: job.driverPinned,
+  lockedStart: formatClockInput(job.lockedStartSeconds), lockedSequence: job.lockedSequence === null ? '' : String(job.lockedSequence),
+});
+
+/** Turns the editor's string values into a job patch; untouched fields round-trip unchanged. */
+export function jobFormPatch(job, form, effectiveDriverId = null) {
+  const lockedStartSeconds = parseClockInput(form.lockedStart);
+  if (Number.isNaN(lockedStartSeconds)) return { error: 'Locked start must be HH:mm or HH:mm:ss.' };
+  const lockedSequence = form.lockedSequence.trim() === '' ? null : Number(form.lockedSequence);
+  const values = { driverPinned: form.driverPinned, lockedStartSeconds, lockedSequence };
+  const driver = form.driverChosen ? form.assignedDriverId : defaultDriverFor(job, isProtected(values), effectiveDriverId);
+  return buildJobPatch(job, { ...values, assignedDriverId: driver || null }, effectiveDriverId);
+}
+
+/** True when a prepare, run, or validation response was built from the planning state on screen. */
+export const matchesBasis = (result, basis) => (result?.proposal?.basis ?? result?.basis) === basis;
 
 /** Clears every protection and the manual assignment in one atomic job update. */
 export const clearLocksPatch = jobId => ({

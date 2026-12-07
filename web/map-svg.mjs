@@ -3,12 +3,22 @@
  * unapplied preview proposal (dashed). Pan with drag, zoom with the wheel or the +/- controls.
  */
 import { entriesByJob, jobsForDay, previewVisits } from './api.mjs';
-import { mount, s } from './dom.mjs';
+import { mount, s, textOn } from './dom.mjs';
 import { boundsOf, createProjection, routePoints } from './geometry.mjs';
 
 const WIDTH = 1000;
 const HEIGHT = 620;
 const GRID_STEPS = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1];
+
+/**
+ * Geographic bounds of everything the map draws: depot, visible warehouses, the day's stops, and the
+ * applied and preview route geometry (decoded road polylines can detour outside the stops).
+ */
+export function mapBounds(state, preview) {
+  const warehouses = state.setup.routingMode === 'multi-warehouse' ? state.warehouses : [];
+  const routes = [...state.routes, ...(preview?.routes ?? [])].flatMap(routePoints);
+  return boundsOf([state.depot, ...warehouses, ...jobsForDay(state), ...routes], 0.12);
+}
 
 const polyline = points => points.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 
@@ -96,8 +106,7 @@ export function createRouteMap(svg) {
     const { state, preview, selection, colorOf } = ctx;
     const jobs = jobsForDay(state);
     const warehouses = state.setup.routingMode === 'multi-warehouse' ? state.warehouses : [];
-    const bounds = boundsOf([state.depot, ...warehouses, ...jobs], 0.12);
-    const base = createProjection(bounds, WIDTH, HEIGHT);
+    const base = createProjection(mapBounds(state, preview), WIDTH, HEIGHT);
     const screen = point => {
       const { x, y } = base.project(point);
       return { x: x * view.k + view.x, y: y * view.k + view.y };
@@ -148,14 +157,14 @@ export function createRouteMap(svg) {
       const owner = visit?.driverId ?? driverId;
       return s('g', {
         class: ['stop', driverId ? 'is-assigned' : 'is-unassigned', selected && 'is-selected', dim(owner)],
-        transform: `translate(${x} ${y})`, tabindex: 0, role: 'button',
+        transform: `translate(${x} ${y})`, tabindex: 0, role: 'button', dataset: { focusKey: `map-stop:${job.id}` },
         'aria-label': `Stop ${index + 1}, ${job.name}`,
         onclick: select({ driverId: owner, jobId: job.id }),
         onkeydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); ctx.onSelect({ driverId: owner, jobId: job.id }); } },
       },
       visit ? s('circle', { class: 'stop-preview-ring', r: 21, stroke: colorOf(visit.driverId) }) : null,
       s('circle', { class: 'stop-dot', r: 14, style: driverId ? { fill: colorOf(driverId) } : {} }),
-      s('text', { class: 'stop-number', y: 5 }, String(index + 1)),
+      s('text', { class: 'stop-number', y: 5, style: driverId ? { fill: textOn(colorOf(driverId)) } : {} }, String(index + 1)),
       selected ? s('text', { class: 'stop-name', x: 26, y: 5 }, job.name) : null,
       s('title', null, `${index + 1}. ${job.name} (${job.id})`));
     });

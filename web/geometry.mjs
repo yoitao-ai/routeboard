@@ -21,6 +21,20 @@ export function parseClock(text) {
   return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 : null;
 }
 
+/** Formats a whole-second offset as HH:mm:ss for a time input with step=1, so 09:00:30 round-trips exactly. */
+export function formatClockInput(seconds) {
+  if (!Number.isFinite(seconds)) return '';
+  return `${formatSeconds(seconds)}:${pad(Math.floor(seconds) % 60)}`;
+}
+
+/** Parses HH:mm or HH:mm:ss from a time input into whole seconds; '' is null, anything else is NaN. */
+export function parseClockInput(text) {
+  const value = String(text ?? '').trim();
+  if (value === '') return null;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
+  return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0) : NaN;
+}
+
 /** Formats a duration in seconds as "2h 05m" or "45m". */
 export function formatDuration(seconds) {
   const minutes = Math.round(Math.max(0, seconds) / 60);

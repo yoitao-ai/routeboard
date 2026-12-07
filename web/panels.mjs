@@ -2,9 +2,9 @@
  * Left panel tabs (Stops, Fleet, Setup) and the job Edit / Pin & Lock dialog.
  * Every save goes through ctx.save(patch), which resolves true only when the server accepted it.
  */
-import { buildJobPatch, clearLocksPatch, diffDrivers, entriesByJob, jobsForDay } from './api.mjs';
-import { h, icon, mount } from './dom.mjs';
-import { formatSeconds, parseClock } from './geometry.mjs';
+import { clearLocksPatch, defaultDriverFor, diffDrivers, entriesByJob, jobEditorDefaults, jobFormPatch, jobsForDay } from './api.mjs';
+import { h, icon, mount, textOn } from './dom.mjs';
+import { formatSeconds } from './geometry.mjs';
 
 const CLASSES = ['small', 'medium', 'large'];
 const numberOrNull = value => (value.trim() === '' ? null : Number(value));
@@ -29,8 +29,8 @@ export function renderStops(container, ctx) {
     const entry = entries.get(job.id);
     const driverId = entry?.driverId ?? null;
     return h('li', { class: ['stop-card', selection.jobId === job.id && 'is-selected'] },
-      h('button', { type: 'button', class: 'stop-main', onclick: () => onSelect({ driverId, jobId: job.id }) },
-        h('span', { class: ['stop-badge', !driverId && 'is-open'], style: driverId ? { background: colorOf(driverId) } : {} }, String(index + 1)),
+      h('button', { type: 'button', class: 'stop-main', dataset: { focusKey: `stop:${job.id}` }, onclick: () => onSelect({ driverId, jobId: job.id }) },
+        h('span', { class: ['stop-badge', !driverId && 'is-open'], style: driverId ? { background: colorOf(driverId), color: textOn(colorOf(driverId)) } : {} }, String(index + 1)),
         h('span', { class: 'stop-body' },
           h('span', { class: 'stop-title' }, job.name, h('span', { class: 'stop-id mono' }, job.id)),
           h('span', { class: 'stop-facts mono' },
@@ -41,7 +41,7 @@ export function renderStops(container, ctx) {
         job.driverPinned ? icon('pin', 'Driver pinned') : null,
         job.lockedStartSeconds !== null ? icon('lock', `Start locked at ${formatSeconds(job.lockedStartSeconds)}`) : null,
         job.lockedSequence !== null ? icon('seq', `Sequence ${job.lockedSequence}`) : null,
-        h('button', { type: 'button', class: 'btn btn-small', onclick: () => openEditor(job.id), 'aria-label': `Edit ${job.name}` }, 'Edit')));
+        h('button', { type: 'button', class: 'btn btn-small', dataset: { focusKey: `edit:${job.id}` }, onclick: () => openEditor(job.id), 'aria-label': `Edit ${job.name}` }, 'Edit')));
   })));
 }
 
@@ -127,28 +127,35 @@ export function openJobEditor(dialog, ctx, jobId) {
   const entry = entriesByJob(state).get(job.id);
   const effectiveDriverId = entry?.driverId ?? null;
   const effectiveName = state.drivers.find(driver => driver.id === effectiveDriverId)?.name;
+  const initial = jobEditorDefaults(job);
   const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
-  const driver = select({ name: 'assignedDriverId' }, [['', 'No manual driver'], ...state.drivers.map(d => [d.id, `${d.name}${d.onDuty ? '' : ' (off duty)'}`])], job.assignedDriverId ?? '');
-  const pinned = h('input', { type: 'checkbox', name: 'driverPinned', checked: job.driverPinned });
-  const start = h('input', { type: 'time', name: 'lockedStart', class: 'mono', min: job.windowStart, max: job.windowEnd, value: job.lockedStartSeconds === null ? '' : formatSeconds(job.lockedStartSeconds) });
-  const sequence = h('input', { type: 'number', name: 'lockedSequence', class: 'mono', min: 1, max: 200, step: 1, value: job.lockedSequence ?? '' });
-  // Pinning a routed job keeps its current driver, as the contract requires.
-  pinned.addEventListener('change', () => { if (pinned.checked && !driver.value && effectiveDriverId) driver.value = effectiveDriverId; });
+  const driver = select({ name: 'assignedDriverId' }, [['', 'No manual driver'], ...state.drivers.map(d => [d.id, `${d.name}${d.onDuty ? '' : ' (off duty)'}`])], initial.assignedDriverId);
+  const pinned = h('input', { type: 'checkbox', name: 'driverPinned', checked: initial.driverPinned });
+  // step=1 shows and keeps seconds, so a 09:00:30 lock is not truncated to 09:00 on save.
+  const start = h('input', { type: 'time', name: 'lockedStart', class: 'mono', step: 1, min: job.windowStart, max: job.windowEnd, value: initial.lockedStart });
+  const sequence = h('input', { type: 'number', name: 'lockedSequence', class: 'mono', min: 1, max: 200, step: 1, value: initial.lockedSequence });
+  // Until the dispatcher picks a driver, the first pin or lock on a routed job shows (and sends) its effective driver.
+  let driverChosen = false;
+  const values = () => ({ assignedDriverId: driver.value, driverChosen, driverPinned: pinned.checked, lockedStart: start.value, lockedSequence: sequence.value });
+  driver.addEventListener('change', () => { driverChosen = true; });
+  const syncDriver = () => {
+    if (driverChosen) return;
+    const { driverPinned, lockedStart, lockedSequence } = values();
+    driver.value = defaultDriverFor(job, driverPinned || lockedStart !== '' || lockedSequence !== '', effectiveDriverId);
+  };
+  for (const control of [pinned, start, sequence]) control.addEventListener('change', syncDriver);
 
   const showError = message => { error.textContent = message; error.hidden = false; };
   const submit = async patch => {
     if (!patch) return dialog.close();
-    if (await save({ jobs: [patch] }, `${job.name} updated.`)) dialog.close();
-    else showError('The server rejected this change. See the message above; the last saved values are unchanged.');
+    const saved = await save({ jobs: [patch] }, `${job.name} updated.`);
+    if (saved) dialog.close();
+    else if (saved === false) showError('The server rejected this change. See the message above; the last saved values are unchanged.');
   };
   const form = h('form', { method: 'dialog', class: 'dialog-form', onsubmit: async event => {
     event.preventDefault();
     if (!form.reportValidity()) return;
-    const lockedStartSeconds = start.value ? parseClock(start.value.slice(0, 5)) : null;
-    const result = buildJobPatch(job, {
-      assignedDriverId: driver.value || null, driverPinned: pinned.checked,
-      lockedStartSeconds, lockedSequence: numberOrNull(sequence.value),
-    }, effectiveDriverId);
+    const result = jobFormPatch(job, values(), effectiveDriverId);
     if (result.error) return showError(result.error);
     await submit(result.patch);
   } },
@@ -161,17 +168,17 @@ export function openJobEditor(dialog, ctx, jobId) {
   field('Manual driver', driver, 'Without a pin, the optimizer may move this job to another driver.'),
   h('label', { class: 'check' }, pinned, h('span', null, 'Pin driver (keep this driver when optimizing)')),
   h('div', { class: 'field-grid' },
-    field('Locked start (HH:mm)', start, `Inside ${job.windowStart}-${job.windowEnd}`),
+    field('Locked start (HH:mm:ss)', start, `Inside ${job.windowStart}-${job.windowEnd}`),
     field('Locked sequence', sequence, '1-200, unique per driver and day')),
   error,
   h('div', { class: 'form-actions' },
-    h('button', { type: 'button', class: 'btn btn-danger-ghost', onclick: () => {
+    h('button', { type: 'button', class: 'btn btn-danger-ghost', dataset: { mutates: '' }, disabled: ctx.busy, onclick: () => {
       const clear = clearLocksPatch(job.id);
       submit(Object.keys(clear).some(key => job[key] !== clear[key]) ? clear : null);
     } }, 'Clear all locks & unassign'),
     h('span', { class: 'spacer' }),
     h('button', { type: 'button', class: 'btn', onclick: () => dialog.close() }, 'Cancel'),
-    h('button', { type: 'submit', class: 'btn btn-primary' }, 'Save job')));
+    h('button', { type: 'submit', class: 'btn btn-primary', dataset: { mutates: '' }, disabled: ctx.busy }, 'Save job')));
   mount(dialog, form);
   dialog.showModal();
 }

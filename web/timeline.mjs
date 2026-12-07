@@ -3,17 +3,18 @@
  * Times are planning-day offsets formatted directly, never converted through the browser clock.
  */
 import { jobsForDay } from './api.mjs';
-import { h, icon, mount } from './dom.mjs';
+import { h, icon, mount, textOn } from './dom.mjs';
 import { formatSeconds, parseClock } from './geometry.mjs';
 
 const HOUR = 3600;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-/** Visible hour range: at least 07:00-19:00, widened to fit shifts and every scheduled time. */
+/** Visible hour range: at least 07:00-19:00, widened to fit shifts, routes, and every timed entry (manual locks included). */
 export function dayRange(state, preview) {
   const times = [7 * HOUR, 19 * HOUR];
   for (const driver of state.drivers) times.push(parseClock(driver.shiftStart), parseClock(driver.shiftEnd));
   for (const route of [...state.routes, ...(preview?.routes ?? [])]) times.push(route.startSeconds, route.endSeconds);
+  for (const entry of state.timeline.day.entries) times.push(entry.startSeconds, entry.endSeconds);
   const known = times.filter(Number.isFinite);
   return { start: Math.floor(Math.min(...known) / HOUR) * HOUR, end: Math.ceil(Math.max(...known) / HOUR) * HOUR };
 }
@@ -49,9 +50,9 @@ export function renderDay(container, ctx) {
       layer === 'preview' ? 'Preview proposal (not applied)' : null,
     ].filter(Boolean).join('\n');
     return h('button', {
-      type: 'button', title: details,
+      type: 'button', title: details, dataset: { focusKey: `tl:${layer}:${kind}:${job.id}` },
       class: ['tl-block', `is-${layer}`, `is-${kind}`, late && 'is-late', selection.jobId === job.id && 'is-selected'],
-      style: { ...span(from, to), '--route': colorOf(driverId) },
+      style: { ...span(from, to), '--route': colorOf(driverId), '--route-ink': textOn(colorOf(driverId)) },
       onclick: () => onSelect({ driverId, jobId: job.id }),
     }, kind === 'pickup' ? 'P' : h('span', { class: 'tl-block-label' }, job.name), layer === 'applied' ? protections(job) : null);
   };
@@ -71,7 +72,7 @@ export function renderDay(container, ctx) {
     const previewRoute = preview?.routes.find(route => route.driverId === driver.id);
     const shift = [parseClock(driver.shiftStart), parseClock(driver.shiftEnd)];
     return h('div', { class: ['tl-lane', !driver.onDuty && 'is-off', selection.driverId === driver.id && 'is-focused'], role: 'row' },
-      h('button', { type: 'button', class: 'tl-label', onclick: () => onSelect({ driverId: driver.id, jobId: null }) },
+      h('button', { type: 'button', class: 'tl-label', dataset: { focusKey: `lane:${driver.id}` }, onclick: () => onSelect({ driverId: driver.id, jobId: null }) },
         h('span', { class: 'swatch', style: { background: color } }),
         h('span', { class: 'tl-name' }, driver.name),
         h('span', { class: 'tl-meta mono' }, driver.onDuty ? `${driver.shiftStart}-${driver.shiftEnd}` : 'Off duty'),
@@ -97,21 +98,22 @@ export function renderDay(container, ctx) {
     h('div', { class: 'tl-unassigned' },
       h('span', { class: 'tl-unassigned-title' }, `Unassigned (${unassigned.length})`),
       unassigned.length
-        ? unassigned.map(entry => h('button', { type: 'button', class: ['chip', selection.jobId === entry.jobId && 'is-selected'], onclick: () => onSelect({ driverId: null, jobId: entry.jobId }) }, nameOf(entry.jobId)))
+        ? unassigned.map(entry => h('button', { type: 'button', class: ['chip', selection.jobId === entry.jobId && 'is-selected'], dataset: { focusKey: `open:${entry.jobId}` }, onclick: () => onSelect({ driverId: null, jobId: entry.jobId }) }, nameOf(entry.jobId)))
         : h('span', { class: 'muted' }, 'Every stop has a driver.')));
 }
 
 /** Weekday name of a YYYY-MM-DD key, computed in UTC so the browser time zone cannot shift it. */
 export const weekdayOf = date => WEEKDAYS[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7];
 
-export function renderWeek(container, { state, onPickDate }) {
+export function renderWeek(container, { state, onPickDate, busy }) {
   const jobs = new Map(state.jobs.map(job => [job.id, job]));
   mount(container, h('div', { class: 'week-grid' }, state.timeline.week.map(day => {
     const count = source => day.entries.filter(entry => entry.source === source).length;
     const active = day.date === state.date;
     return h('button', {
       type: 'button', class: ['week-day', active && 'is-active'], 'aria-pressed': String(active),
-      onclick: () => { if (!active) onPickDate(day.date); },
+      dataset: { focusKey: `week:${day.date}` }, disabled: busy && !active,
+      onclick: () => { if (!active && !busy) onPickDate(day.date); },
     },
     h('span', { class: 'week-head' }, h('strong', null, weekdayOf(day.date)), h('span', { class: 'mono' }, day.date.slice(5))),
     h('span', { class: 'week-counts mono' }, `${day.entries.length} stops`),

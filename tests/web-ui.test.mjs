@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRouteboard } from '../server.mjs';
 import {
-  ApiError, buildJobPatch, clearLocksPatch, createApi, describeExclusions, diffDrivers, errorFromEnvelope,
-  previewVisits, reasonLabel, solverLabel,
+  ApiError, buildJobPatch, clearLocksPatch, createApi, defaultDriverFor, describeExclusions, diffDrivers, errorFromEnvelope,
+  jobEditorDefaults, jobFormPatch, matchesBasis, previewVisits, reasonLabel, solverLabel,
 } from '../web/api.mjs';
+import { ROUTE_COLORS, contrastRatio, textOn } from '../web/dom.mjs';
 import {
-  boundsOf, createProjection, decodePolyline, formatDuration, formatSeconds, parseClock, routePoints, summarizeRoute,
+  boundsOf, createProjection, decodePolyline, formatClockInput, formatDuration, formatSeconds, parseClock, parseClockInput,
+  routePoints, summarizeRoute,
 } from '../web/geometry.mjs';
+import { mapBounds } from '../web/map-svg.mjs';
+import { dayRange } from '../web/timeline.mjs';
 
 const job = {
   id: 'stop-01', name: 'Fernhill Pantry', windowStart: '08:45', windowEnd: '10:45',
@@ -153,4 +157,92 @@ test('the server delivers the dispatch UI as zero-build static modules', async t
   assert.match(html, /<script type="module" src="\/app\.mjs"><\/script>/);
   assert.doesNotMatch(html, /<style|style=|<script>/, 'the strict CSP forbids inline styles and scripts');
   assert.equal(existsSync(new URL('../node_modules', import.meta.url)), false);
+});
+
+test('saving the job editor keeps a whole-second start lock and edits whole seconds', () => {
+  const locked = { ...job, assignedDriverId: 'driver-1', lockedStartSeconds: 32430 };
+  const form = jobEditorDefaults(locked);
+  assert.equal(form.lockedStart, '09:00:30');
+  assert.deepEqual(jobFormPatch(locked, form, 'driver-1'), { patch: null }, 'an unchanged save sends nothing');
+  assert.deepEqual(jobFormPatch(locked, { ...form, lockedSequence: '2' }, 'driver-1'),
+    { patch: { id: 'stop-01', lockedSequence: 2 } }, 'editing another field leaves 32430 untouched');
+  assert.deepEqual(jobFormPatch(locked, { ...form, lockedStart: '09:15:45' }, 'driver-1').patch, { id: 'stop-01', lockedStartSeconds: 33345 });
+  assert.deepEqual(jobFormPatch(locked, { ...form, lockedStart: '09:15' }, 'driver-1').patch, { id: 'stop-01', lockedStartSeconds: 33300 });
+  assert.match(jobFormPatch(locked, { ...form, lockedStart: '9:15' }).error, /HH:mm/);
+  assert.equal(formatClockInput(null), '');
+  assert.equal(parseClockInput(''), null);
+  assert.equal(parseClockInput(formatClockInput(86399)), 86399);
+  assert.ok(Number.isNaN(parseClockInput('24:00:00')));
+});
+
+test('pinning an optimized job keeps the effective timeline driver, not a stale manual driver', () => {
+  const stale = { ...job, assignedDriverId: 'driver-1' }; // Manually set before an optimization moved it to driver-4.
+  const form = jobEditorDefaults(stale);
+  assert.equal(form.assignedDriverId, 'driver-1');
+  assert.deepEqual(jobFormPatch(stale, { ...form, driverPinned: true }, 'driver-4'),
+    { patch: { id: 'stop-01', assignedDriverId: 'driver-4', driverPinned: true } });
+  assert.deepEqual(jobFormPatch(stale, { ...form, lockedStart: '09:00:00' }, 'driver-4').patch,
+    { id: 'stop-01', assignedDriverId: 'driver-4', lockedStartSeconds: 32400 }, 'a first lock keeps the effective driver too');
+  assert.deepEqual(jobFormPatch(stale, { ...form, driverPinned: true, driverChosen: true }, 'driver-4'),
+    { patch: { id: 'stop-01', driverPinned: true } }, 'an explicit driver choice wins');
+  assert.deepEqual(jobFormPatch(stale, { ...form, driverPinned: true, driverChosen: true, assignedDriverId: 'driver-2' }, 'driver-4').patch,
+    { id: 'stop-01', assignedDriverId: 'driver-2', driverPinned: true });
+  assert.deepEqual(jobFormPatch(stale, form, 'driver-4'), { patch: null }, 'an unchanged save does not reassign');
+  assert.equal(defaultDriverFor(stale, true, 'driver-4'), 'driver-4');
+  assert.equal(defaultDriverFor(stale, false, 'driver-4'), 'driver-1');
+  assert.equal(defaultDriverFor({ ...stale, driverPinned: true }, true, 'driver-4'), 'driver-1', 'an existing protection keeps its driver');
+});
+
+test('the day range fits a manually locked entry outside every shift and route', () => {
+  const state = {
+    drivers: [{ shiftStart: '08:00', shiftEnd: '17:00' }], routes: [],
+    timeline: { day: { entries: [
+      { jobId: 'stop-01', driverId: 'driver-1', source: 'manual', startSeconds: 72000, endSeconds: 72900 },
+      { jobId: 'stop-02', driverId: 'driver-1', source: 'manual', startSeconds: null, endSeconds: null },
+    ] } },
+  };
+  const { start, end } = dayRange(state, null);
+  assert.equal(start, 7 * 3600);
+  assert.ok(end >= 72900, `range ends at ${end}`);
+  assert.equal(end, 21 * 3600);
+});
+
+test('map bounds include applied and preview road geometry that detours past the stops', () => {
+  const state = {
+    date: '2026-06-15', depot: { latitude: 38.5, longitude: -120.2 }, warehouses: [], setup: { routingMode: 'single-depot' },
+    jobs: [{ id: 'stop-01', date: '2026-06-15', latitude: 40.7, longitude: -120.95 }], routes: [],
+  };
+  const stopsOnly = mapBounds(state, null);
+  assert.ok(stopsOnly.minLng > -126.453);
+  const road = { encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', path: [] }; // Third point: 43.252, -126.453.
+  for (const [applied, preview] of [[[road], null], [[], { routes: [road] }]]) {
+    const bounds = mapBounds({ ...state, routes: applied }, preview);
+    assert.ok(bounds.minLng < -126.453 && bounds.maxLat > 43.252, JSON.stringify(bounds));
+  }
+});
+
+test('only responses built for the planning state on screen are shown', () => {
+  assert.equal(matchesBasis({ basis: 'b-2' }, 'b-2'), true);
+  assert.equal(matchesBasis({ basis: 'b-1' }, 'b-2'), false, 'a late prepare or validation for an older date');
+  assert.equal(matchesBasis({ proposal: { basis: 'b-1' } }, 'b-2'), false, 'a late proposal');
+  assert.equal(matchesBasis({ proposal: { basis: 'b-2' } }, 'b-2'), true);
+});
+
+test('route colors carry readable text and map grid labels meet WCAG AA', () => {
+  for (const color of ROUTE_COLORS) assert.ok(contrastRatio(color, textOn(color)) >= 4.5, `${color} with ${textOn(color)}`);
+  assert.equal(textOn('#E69F00'), '#0F172A');
+  assert.equal(textOn('#0072B2'), '#FFFFFF');
+  const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8');
+  const label = /\.grid-label \{ fill: (#[0-9a-f]{6})/i.exec(css)[1];
+  const background = /\.map \{[^}]*background: (#[0-9a-f]{6})/i.exec(css)[1];
+  assert.ok(contrastRatio(label, background) >= 4.5, `${label} on ${background}`);
+  assert.match(css, /\.tl-block \{[^}]*color: var\(--route-ink/);
+});
+
+test('the tabs and map expose keyboard-reachable semantics', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<svg id="map"[^>]*role="region"[^>]*aria-label="[^"]+"/);
+  assert.doesNotMatch(html, /<svg id="map"[^>]*role="img"/, 'role=img would hide the interactive stop markers');
+  for (const tab of ['stops', 'fleet', 'setup']) assert.match(html, new RegExp(`role="tab" id="tab-${tab}" data-tab="${tab}" aria-controls="panel"`));
+  assert.match(html, /id="panel" class="panel" role="tabpanel" aria-labelledby="tab-stops"/);
 });

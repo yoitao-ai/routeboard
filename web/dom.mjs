@@ -56,10 +56,24 @@ export const icon = (name, title) => s('svg', { class: `icon icon-${name}`, view
   s('title', null, title), s('path', { d: ICONS[name], 'fill-rule': 'evenodd' }));
 
 /** Okabe-Ito colorblind-safe palette (first five), extended with Tol tones for larger fleets. */
-const ROUTE_COLORS = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F00', '#56B4E9', '#882255', '#44AA99'];
+export const ROUTE_COLORS = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F00', '#56B4E9', '#882255', '#44AA99'];
 
 /** Stable color per driver, keyed by the driver's position in the fleet list. */
 export function driverColors(drivers) {
   const colors = new Map(drivers.map((driver, index) => [driver.id, ROUTE_COLORS[index % ROUTE_COLORS.length]]));
   return id => colors.get(id) ?? '#6b7280';
 }
+
+const INK = '#0F172A';
+const luminance = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** WCAG contrast ratio between two #RRGGBB colors. */
+export const contrastRatio = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+/** Dark ink or white, whichever reads better on a route color. */
+export const textOn = background => (contrastRatio(background, '#FFFFFF') >= contrastRatio(background, INK) ? '#FFFFFF' : INK);

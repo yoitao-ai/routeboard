@@ -19,17 +19,17 @@
     <div class="commands">
       <label class="command">
         <span class="command-label">Planning date</span>
-        <input id="date" type="date" class="mono" min="2000-01-01" max="2099-12-31">
+        <input id="date" data-focus-key="date" type="date" class="mono" min="2000-01-01" max="2099-12-31">
       </label>
       <label class="command">
         <span class="command-label">Routing mode</span>
-        <select id="routing-mode">
+        <select id="routing-mode" data-focus-key="routing-mode">
           <option value="single-depot">Single depot</option>
           <option value="multi-warehouse">Multi-warehouse</option>
         </select>
       </label>
-      <button id="reset" type="button" class="btn" hidden>Reset Sandbox</button>
-      <button id="optimize" type="button" class="btn btn-primary">Optimize Routes</button>
+      <button id="reset" data-focus-key="reset" type="button" class="btn" hidden>Reset Sandbox</button>
+      <button id="optimize" data-focus-key="optimize" type="button" class="btn btn-primary">Optimize Routes</button>
     </div>
   </header>
 
@@ -39,12 +39,12 @@
 
   <div class="workspace">
     <aside class="side card" aria-label="Planning setup">
-      <nav class="tabs" role="tablist">
-        <button type="button" role="tab" data-tab="stops" aria-selected="true">Stops</button>
-        <button type="button" role="tab" data-tab="fleet" aria-selected="false">Fleet</button>
-        <button type="button" role="tab" data-tab="setup" aria-selected="false">Setup</button>
-      </nav>
-      <div id="panel" class="panel" role="tabpanel"></div>
+      <div class="tabs" role="tablist" aria-label="Planning setup sections">
+        <button type="button" role="tab" id="tab-stops" data-tab="stops" aria-controls="panel" aria-selected="true">Stops</button>
+        <button type="button" role="tab" id="tab-fleet" data-tab="fleet" aria-controls="panel" aria-selected="false" tabindex="-1">Fleet</button>
+        <button type="button" role="tab" id="tab-setup" data-tab="setup" aria-controls="panel" aria-selected="false" tabindex="-1">Setup</button>
+      </div>
+      <div id="panel" class="panel" role="tabpanel" aria-labelledby="tab-stops" tabindex="0"></div>
     </aside>
 
     <main class="main">
@@ -60,7 +60,7 @@
         </div>
         <div id="preview-banner" class="preview-banner" hidden></div>
         <div class="map-body">
-          <svg id="map" class="map" role="img" aria-label="Depot, warehouses, stops, and routes"></svg>
+          <svg id="map" class="map" role="region" aria-label="Route map with depot, warehouses, routes, and selectable stop markers"></svg>
           <div id="summary" class="summary"></div>
         </div>
       </section>
