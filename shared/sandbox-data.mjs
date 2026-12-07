@@ -20,7 +20,7 @@ const stops = [
 const fleet = [
   ['Mira Vale',   'small',  4,  '08:00', '16:30', null],
   ['Theo Brook',  'medium', 8,  '08:15', '17:00', 15],
-  ['Sana Wren',   'large',  16, '08:00', '17:30', null],
+  ['Sana Wren',   'large',  22, '08:00', '17:30', null],
   ['Evan Moss',   'medium', 10, '09:00', '18:00', null],
   ['Rhea Flint',  'large',  18, '09:30', '18:30', 30],
 ];

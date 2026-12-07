@@ -35,10 +35,9 @@ export const validPoint = point => isRecord(point) && inRange(point.latitude, -9
 const validName = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 120;
 
 export function palletUnits(value) {
-  const units = Math.round(value * 1000);
-  requirePlanning(inRange(value, 0.001, 1000) && units / 1000 === value,
+  requirePlanning(inRange(value, 0.001, 1000) && Math.round(value * 1000) / 1000 === value,
     'Pallets must be between 0.001 and 1000 with at most three decimal places.');
-  return units;
+  return Math.round(value * 1000);
 }
 
 export function timeSeconds(value) {
@@ -145,7 +144,8 @@ export function validatePlanningState(state) {
     requirePlanning(start <= end, `Invalid delivery window for ${job.id}.`);
     requirePlanning(job.assignedDriverId === null || drivers.has(job.assignedDriverId), `Unknown driver for ${job.id}.`);
     requirePlanning(typeof job.driverPinned === 'boolean', `Invalid pin for ${job.id}.`);
-    requirePlanning(job.lockedStartSeconds === null || inRange(job.lockedStartSeconds, start, end),
+    requirePlanning(job.lockedStartSeconds === null || (inRange(job.lockedStartSeconds, start, end)
+      && Math.round(job.lockedStartSeconds * 1000) / 1000 === job.lockedStartSeconds),
       `Locked start must be within the delivery window for ${job.id}.`);
     if (job.lockedSequence !== null) {
       const key = JSON.stringify([job.date, job.assignedDriverId, job.lockedSequence]);
