@@ -4,14 +4,27 @@ Routeboard is a dispatch planning sandbox for pallet deliveries. It turns depot,
 
 ## Run locally
 
-Use Node.js 20 or later. The server and tests use Node's built-in modules.
+Use Node.js 20 or later. The server, the dispatch UI, and the tests use only Node's built-in modules and plain browser APIs: no `npm install`, no build step, no CDN.
 
 ```sh
 npm test
-npm start
+PORT=4173 npm start
 ```
 
-Open <http://127.0.0.1:3000>. The landing page links to the sandbox state. Use the API to prepare, preview, and apply routes. The frontend integration guide includes the JSON contracts for wiring up a dispatch UI. [Frontend API contract](docs/FRONTEND_CONTRACT.md)
+Open <http://127.0.0.1:4173>. Without `PORT`, the server listens on port 3000.
+
+## Dispatch walkthrough
+
+1. **Fleet setup.** In the left panel, use **Fleet** to set on-duty drivers, vehicle class, pallet capacity, shifts, and per-driver loading minutes, and **Setup** for shared service durations and soft cost weights. Pick the planning date and routing mode (single depot or multi-warehouse) in the top bar. Every change is saved atomically on the server; a rejected change shows the exact error code and keeps the last saved values.
+2. **Stops and locks.** The **Stops** tab lists the day's deliveries with windows, pallets, and the effective driver and time. **Edit** opens the Pin & Lock dialog to assign a driver, pin it, lock a start time or a sequence rank, or clear every protection in one step.
+3. **Prepare.** **Optimize Routes** opens the Prepare, Run, Preview & Apply drawer. Prepare builds the request locally with zero external calls and lists shipments, vehicles, warnings, and excluded jobs with readable reasons. Run stays disabled while a pinned or locked job is blocked.
+4. **Run the Local Sandbox Preview Solver.** It is a deterministic heuristic with straight-line travel that runs inside this process, needs no account, and makes no external calls. Its routes are a planning preview, not road-accurate times.
+5. **Inspect the map and timeline.** The preview is drawn dashed on the SVG map and in a separate Preview layer of the day timeline, next to the applied draft. Click a stop, route, or driver to see stops, distance, driving and service time, and departure and return. Drag to pan, scroll or use +/- to zoom, and **Fit** to reset. The week view switches the planning date.
+6. **Apply to the local draft.** **Apply to Local Draft** replaces the draft routes for that day; **Discard Preview** leaves the draft untouched. If planning changed after the preview, the UI reloads the latest state and asks you to prepare again. Nothing is sent to Google or to the ERP when applying.
+
+Google Route Optimization is optional and separate from the local solver. **Google Validate Only** and **Google Live Optimization** stay disabled until the server has your own Google Cloud credentials. A live solve sends stop locations, windows, loads, and vehicle constraints to Google, may be billed to your project, and only runs after you tick the confirmation. [Google setup](docs/GOOGLE-SETUP.md)
+
+The UI and any custom client use the same JSON API. [Frontend API contract](docs/FRONTEND_CONTRACT.md)
 
 | Operation | What it does |
 | --- | --- |
@@ -22,7 +35,5 @@ Open <http://127.0.0.1:3000>. The landing page links to the sandbox state. Use t
 | ERP snapshot | Optionally load normalized planning inputs from a read-only HTTPS endpoint. Draft changes stay in the current process. |
 
 See how Routeboard models preloaded deliveries and warehouse pickups, checks provider output, and prevents stale previews from overwriting edits. [Architecture](docs/ARCHITECTURE.md)
-
-Use your own credentials to enable Google. [Google setup](docs/GOOGLE-SETUP.md)
 
 Routeboard is available under the [MIT License](LICENSE).
