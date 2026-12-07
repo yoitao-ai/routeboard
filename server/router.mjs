@@ -1,5 +1,5 @@
 import { readFile, realpath } from 'node:fs/promises';
-import { extname, resolve, sep } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { PlanningError } from '../shared/domain.mjs';
 import { checkFields } from '../shared/schedule.mjs';
 import { readJson } from './http-json.mjs';
@@ -13,6 +13,15 @@ const types = new Map([
   ['.ico', 'image/x-icon'], ['.woff2', 'font/woff2'],
 ]);
 const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
+const unbuiltPage = Buffer.from(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routeboard</title>
+<h1>Routeboard</h1>
+<p>Build the dispatch console with <code>cd web &amp;&amp; npm install &amp;&amp; npm run build</code>, then reload this page.</p>
+</html>
+`);
 
 function httpError(status, code, message) {
   return new PlanningError(message, { status, code });
@@ -110,15 +119,19 @@ export function createRouter({ config, schedule, optimizer, webRoot }) {
       }
       const candidate = resolve(webRoot, `.${path === '/' ? '/index.html' : path}`);
       const contentType = types.get(extname(candidate).toLowerCase());
-      if (!contentType) throw httpError(404, 'NOT_FOUND', 'File not found.');
+      if (!contentType || path.split('/').some(segment => segment === 'package.json' || segment === 'node_modules')) {
+        throw httpError(404, 'NOT_FOUND', 'File not found.');
+      }
       let body;
       try {
-        const resolved = await realpath(candidate);
-        if (!resolved.startsWith(webRoot + sep)) throw httpError(404, 'NOT_FOUND', 'File not found.');
-        body = await readFile(resolved);
+        // Keep the build root anchored even if web or dist is replaced by a symlink.
+        if (await realpath(candidate) !== candidate) throw httpError(404, 'NOT_FOUND', 'File not found.');
+        body = await readFile(candidate);
       } catch (error) {
-        if (!['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) throw error;
-        throw httpError(404, 'NOT_FOUND', 'File not found.');
+        if (path === '/' && error.code === 'ENOENT') body = unbuiltPage;
+        else if (['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP'].includes(error.code)) {
+          throw httpError(404, 'NOT_FOUND', 'File not found.');
+        } else throw error;
       }
       res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': body.length });
       res.end(req.method === 'HEAD' ? undefined : body);

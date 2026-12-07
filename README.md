@@ -31,6 +31,8 @@ npm test                           # Vitest + Testing Library
 npm run build                      # static production build in web/dist
 ```
 
+After building, open <http://127.0.0.1:3000> to use the console served by `npm start`. If the build is missing, that URL shows build instructions and the API remains available.
+
 ## Dispatch walkthrough
 
 1. **Fleet setup.** In the left panel, use **Fleet** to set on-duty drivers, vehicle class, pallet capacity, shifts, and per-driver loading minutes, and **Setup** for shared service durations and soft cost weights. Pick the planning date and routing mode (single depot or multi-warehouse) in the top bar. Every change is saved atomically on the server; a rejected change shows the exact error code and keeps the last saved values.

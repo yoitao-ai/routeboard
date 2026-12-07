@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
-import { realpath } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSchedule } from './shared/schedule.mjs';
 import { readConfig } from './server/config.mjs';
 import { loadPlanningData } from './server/erp-adapter.mjs';
@@ -8,10 +8,11 @@ import { createGoogleAuth } from './server/google-auth.mjs';
 import { createOptimizerService } from './server/optimizer-service.mjs';
 import { createRouter } from './server/router.mjs';
 
-export async function createRouteboard({ env = process.env, fetcher = fetch, staticRoot = new URL('./web/', import.meta.url) } = {}) {
+export async function createRouteboard({ env = process.env, fetcher = fetch, staticRoot = new URL('./web/dist/', import.meta.url) } = {}) {
   const config = readConfig(env);
-  const [initialData, auth, webRoot] = await Promise.all([
-    loadPlanningData(config, fetcher), createGoogleAuth(config.google, fetcher), realpath(staticRoot),
+  const webRoot = resolve(staticRoot instanceof URL ? fileURLToPath(staticRoot) : staticRoot);
+  const [initialData, auth] = await Promise.all([
+    loadPlanningData(config, fetcher), createGoogleAuth(config.google, fetcher),
   ]);
   const schedule = createSchedule(initialData);
   const optimizer = createOptimizerService({ schedule, auth, mode: config.mode, fetcher });

@@ -339,6 +339,18 @@ test('root serves HTML, HEAD omits the body and missing assets are 404', async t
   assert.equal((await raw(port, '/missing.js')).status, 404);
 });
 
+test('an unbuilt console gives build instructions while the API remains available', async t => {
+  const scratch = await mkdtemp(fileURLToPath(new URL('./.static-', import.meta.url)));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const { port, api } = await start(t, { staticRoot: join(scratch, 'web', 'dist') });
+  const root = await raw(port, '/');
+  assert.equal(root.status, 200);
+  assert.match(root.body, /cd web &amp;&amp; npm install &amp;&amp; npm run build/);
+  assert.equal((await raw(port, '/', { method: 'HEAD' })).headers['content-length'], root.headers['content-length']);
+  assert.equal((await raw(port, '/package.json')).status, 404);
+  assert.equal((await api('/api/health')).status, 200);
+});
+
 test('static paths reject traversal, encoded traversal and hidden files', async t => {
   const { port } = await start(t);
   for (const path of ['/../package.json', '/%2e%2e/package.json', '/nested%2f..%2fpackage.json',
@@ -350,16 +362,39 @@ test('static paths reject traversal, encoded traversal and hidden files', async 
   assert.equal((await raw(port, '/package.json')).status, 404);
 });
 
-test('static file symlinks cannot escape the web root', async t => {
+test('built HTML and assets are served from web/dist while source files and symlinks are rejected', async t => {
   const scratch = await mkdtemp(fileURLToPath(new URL('./.static-', import.meta.url)));
   t.after(() => rm(scratch, { recursive: true, force: true }));
-  const root = join(scratch, 'web');
-  await mkdir(root);
-  const outside = join(scratch, 'outside.js');
-  await writeFile(outside, 'export const outside = true;');
-  await symlink(outside, join(root, 'escape.js'));
-  const { port } = await start(t, { staticRoot: root });
-  assert.equal((await raw(port, '/escape.js')).status, 404);
+  const web = join(scratch, 'web');
+  const dist = join(web, 'dist');
+  const assets = join(dist, 'assets');
+  const nodeModules = join(web, 'node_modules');
+  await mkdir(assets, { recursive: true });
+  await mkdir(nodeModules);
+  const index = '<!doctype html><title>Routeboard</title><div id="root"></div><script type="module" src="/assets/index-build.js"></script>';
+  const script = 'document.querySelector("#root").textContent = "Dispatch console";';
+  await writeFile(join(dist, 'index.html'), index);
+  await writeFile(join(assets, 'index-build.js'), script);
+  await writeFile(join(web, 'package.json'), '{"name":"routeboard-web"}');
+  await writeFile(join(nodeModules, 'private.js'), 'export const privateDependency = true;');
+  await symlink(join(web, 'package.json'), join(dist, 'escape.json'));
+  await symlink(nodeModules, join(dist, 'escape'));
+  await symlink(join(assets, 'index-build.js'), join(dist, 'alias.js'));
+  const { port } = await start(t, { staticRoot: dist });
+  const root = await raw(port, '/');
+  assert.equal(root.status, 200);
+  assert.equal(root.body, index);
+  const asset = await raw(port, '/assets/index-build.js');
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers['content-type'], 'text/javascript; charset=utf-8');
+  assert.equal(asset.body, script);
+  for (const path of ['/package.json', '/node_modules/private.js', '/escape.json', '/escape/private.js', '/alias.js']) {
+    assert.equal((await raw(port, path)).status, 404, path);
+  }
+  const linkedRoot = join(web, 'linked-dist');
+  await symlink(dist, linkedRoot);
+  const linked = await start(t, { staticRoot: linkedRoot });
+  assert.equal((await raw(linked.port, '/')).status, 404);
 });
 
 test('JSON rejects wrong media type, malformed input and both oversized body formats', async t => {

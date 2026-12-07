@@ -22,8 +22,27 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           package-manager-cache: false
-      - run: npm test
-      - name: Check server startup and health
+      - run: test ! -d node_modules && npm test
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install, test and build the dispatch console
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - run: test ! -d node_modules && npm test
+      - name: Check production HTML, API health and package isolation
         shell: bash
         run: |
           set -euo pipefail
@@ -31,12 +50,16 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
           endpoint=
-          for attempt in {1..50}; do
+          for _ in {1..50}; do
             endpoint=$(sed -n 's/^Routeboard listening on \(http:\/\/[^ ]*\).*/\1/p' server.log)
             if [[ -n "$endpoint" ]]; then break; fi
             if ! kill -0 "$server_pid" 2>/dev/null; then cat server.log; exit 1; fi
             sleep 0.1
           done
           test -n "$endpoint"
-          curl --silent --show-error --fail "$endpoint/api/health" |
-            node -e 'const health = JSON.parse(require("node:fs").readFileSync(0, "utf8")); require("node:assert/strict").deepEqual([health.ok, health.mode, health.solvers["sandbox-heuristic"]], [true, "sandbox", true]);'
+          test "$(curl --silent --show-error --output served.html --write-out '%{http_code}' "$endpoint/")" = 200
+          cmp web/dist/index.html served.html
+          grep -Eq 'src="/assets/[^" ]+\.js"' served.html
+          test "$(curl --silent --show-error --output health.json --write-out '%{http_code}' "$endpoint/api/health")" = 200
+          node -e 'const health = require("./health.json"); require("node:assert/strict").deepEqual([health.ok, health.mode, health.solvers["sandbox-heuristic"]], [true, "sandbox", true]);'
+          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$endpoint/package.json")" = 404
