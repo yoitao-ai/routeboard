@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+      - run: npm test
+      - name: Check server startup and health
+        shell: bash
+        run: |
+          set -euo pipefail
+          PORT=0 node server.mjs > server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          endpoint=
+          for attempt in {1..50}; do
+            endpoint=$(sed -n 's/^Routeboard listening on \(http:\/\/[^ ]*\).*/\1/p' server.log)
+            if [[ -n "$endpoint" ]]; then break; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then cat server.log; exit 1; fi
+            sleep 0.1
+          done
+          test -n "$endpoint"
+          curl --silent --show-error --fail "$endpoint/api/health" |
+            node -e 'const health = JSON.parse(require("node:fs").readFileSync(0, "utf8")); require("node:assert/strict").deepEqual([health.ok, health.mode, health.solvers["sandbox-heuristic"]], [true, "sandbox", true]);'

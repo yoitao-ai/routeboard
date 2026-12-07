@@ -144,8 +144,7 @@ export function validatePlanningState(state) {
     requirePlanning(start <= end, `Invalid delivery window for ${job.id}.`);
     requirePlanning(job.assignedDriverId === null || drivers.has(job.assignedDriverId), `Unknown driver for ${job.id}.`);
     requirePlanning(typeof job.driverPinned === 'boolean', `Invalid pin for ${job.id}.`);
-    requirePlanning(job.lockedStartSeconds === null || (inRange(job.lockedStartSeconds, start, end)
-      && Math.round(job.lockedStartSeconds * 1000) / 1000 === job.lockedStartSeconds),
+    requirePlanning(job.lockedStartSeconds === null || integerIn(job.lockedStartSeconds, start, end),
       `Locked start must be within the delivery window for ${job.id}.`);
     if (job.lockedSequence !== null) {
       const key = JSON.stringify([job.date, job.assignedDriverId, job.lockedSequence]);

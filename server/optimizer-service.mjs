@@ -74,7 +74,7 @@ export function createOptimizerService({ schedule, auth, mode, fetcher = fetch }
     async run(input) {
       checkFields(input, ['mode', 'authorized', 'basis'], 'run');
       const solverMode = input.mode;
-      requirePlanning(Object.hasOwn(solvers, solverMode), 'Choose a supported solver mode.');
+      requirePlanning(typeof solverMode === 'string' && Object.hasOwn(solvers, solverMode), 'Choose a supported solver mode.');
       requirePlanning(!Object.hasOwn(input, 'authorized') || typeof input.authorized === 'boolean', 'authorized must be a boolean.');
       if (solverMode === LIVE) {
         if (input.authorized !== true) {
