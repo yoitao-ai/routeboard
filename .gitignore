@@ -11,3 +11,5 @@ coverage/
 *service-account*.json
 tests/.static-*/
 tests/.auth-*/
+web/node_modules/
+web/dist/

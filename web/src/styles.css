@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+/* Routeboard dispatch console: light operations workspace, no external fonts or assets. */
+@theme {
+  --color-ink: #14202e;
+  --color-ink-2: #334155;
+  --color-muted: #5d6878;
+  --color-line: #d8dee6;
+  --color-line-soft: #e8ecf1;
+  --color-canvas: #f4f6f8;
+  --color-focus: #0072b2;
+  --color-ok: #047857;
+  --color-ok-bg: #f0f9f4;
+  --color-danger: #b42318;
+  --color-danger-bg: #fdf1f0;
+  --color-preview: #8a4b00;
+  --color-preview-bg: #fff6e5;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  :root { color-scheme: light; }
+  body {
+    @apply min-h-screen bg-canvas font-sans text-sm text-ink;
+    background-image: linear-gradient(#edf0f4 1px, transparent 1px), linear-gradient(90deg, #edf0f4 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-focus; }
+  input[type="number"], input[type="time"], input[type="date"], code { @apply font-mono tabular-nums; }
+  input:not([type="checkbox"], [type="radio"]), select {
+    @apply h-8 rounded-md border border-line bg-white px-2 text-[13px] text-ink;
+  }
+  input:invalid { @apply border-danger; }
+  input[type="checkbox"], input[type="radio"] { @apply m-0 size-4 accent-ink; }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line bg-white px-3 text-[13px] font-semibold text-ink;
+    &:hover:not(:disabled) { @apply border-[#b7c0cc] bg-slate-50; }
+    &:disabled { @apply cursor-not-allowed opacity-50; }
+  }
+  .btn-primary {
+    @apply border-ink bg-ink text-white;
+    &:hover:not(:disabled) { @apply border-[#22344a] bg-[#22344a]; }
+  }
+  .btn-small { @apply h-[26px] px-2 text-xs; }
+  .btn-ghost { @apply border-transparent bg-transparent; }
+  .chip {
+    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-slate-50 px-2 py-px text-[11px] font-medium text-ink-2;
+  }
+  .card-title { @apply text-[13px] font-semibold uppercase tracking-[0.06em] text-ink-2; }
+  .eyebrow { @apply text-[10px] uppercase tracking-[0.08em] text-muted; }
+  .callout { @apply rounded-md border border-line bg-slate-50 px-2.5 py-2 text-[13px]; }
+  .callout-danger { @apply border-[#f1c4bf] bg-danger-bg text-danger; }
+  .callout-ok { @apply border-[#b7dcc8] bg-ok-bg text-ok; }
+  .hint { @apply text-xs text-muted; }
+}

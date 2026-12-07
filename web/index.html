@@ -6,86 +6,9 @@
   <meta name="description" content="Routeboard dispatch console: fleet setup, route preview, and local draft scheduling.">
   <title>Routeboard</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.mjs"></script>
+  <script type="module" src="/src/main.tsx"></script>
 </head>
-<body class="is-loading">
-  <header class="topbar">
-    <div class="brand">
-      <img src="/favicon.svg" alt="" width="28" height="28">
-      <span class="brand-name">Routeboard</span>
-      <span id="mode-badge" class="badge">Loading</span>
-    </div>
-    <div class="commands">
-      <label class="command">
-        <span class="command-label">Planning date</span>
-        <input id="date" data-focus-key="date" type="date" class="mono" min="2000-01-01" max="2099-12-31">
-      </label>
-      <label class="command">
-        <span class="command-label">Routing mode</span>
-        <select id="routing-mode" data-focus-key="routing-mode">
-          <option value="single-depot">Single depot</option>
-          <option value="multi-warehouse">Multi-warehouse</option>
-        </select>
-      </label>
-      <button id="reset" data-focus-key="reset" type="button" class="btn" hidden>Reset Sandbox</button>
-      <button id="optimize" data-focus-key="optimize" type="button" class="btn btn-primary">Optimize Routes</button>
-    </div>
-  </header>
-
-  <section id="kpis" class="kpis" aria-label="Planning summary"></section>
-  <div id="notice" class="notice-area" aria-live="polite"></div>
-  <div id="loading" class="loading">Loading planning data...</div>
-
-  <div class="workspace">
-    <aside class="side card" aria-label="Planning setup">
-      <div class="tabs" role="tablist" aria-label="Planning setup sections">
-        <button type="button" role="tab" id="tab-stops" data-tab="stops" aria-controls="panel" aria-selected="true">Stops</button>
-        <button type="button" role="tab" id="tab-fleet" data-tab="fleet" aria-controls="panel" aria-selected="false" tabindex="-1">Fleet</button>
-        <button type="button" role="tab" id="tab-setup" data-tab="setup" aria-controls="panel" aria-selected="false" tabindex="-1">Setup</button>
-      </div>
-      <div id="panel" class="panel" role="tabpanel" aria-labelledby="tab-stops" tabindex="0"></div>
-    </aside>
-
-    <main class="main">
-      <section class="card map-card" aria-label="Route map">
-        <div class="card-head">
-          <h2>Route map</h2>
-          <div id="legend" class="legend"></div>
-          <div class="zoom" role="group" aria-label="Map zoom">
-            <button id="zoom-in" type="button" class="btn btn-small" aria-label="Zoom in">+</button>
-            <button id="zoom-out" type="button" class="btn btn-small" aria-label="Zoom out">-</button>
-            <button id="zoom-fit" type="button" class="btn btn-small">Fit</button>
-          </div>
-        </div>
-        <div id="preview-banner" class="preview-banner" hidden></div>
-        <div class="map-body">
-          <svg id="map" class="map" role="region" aria-label="Route map with depot, warehouses, routes, and selectable stop markers"></svg>
-          <div id="summary" class="summary"></div>
-        </div>
-      </section>
-
-      <section class="card timeline-card" aria-label="Timeline">
-        <div class="card-head">
-          <h2>Timeline</h2>
-          <div class="segmented" role="group" aria-label="Timeline view">
-            <button type="button" data-view="day" aria-pressed="true">Day</button>
-            <button type="button" data-view="week" aria-pressed="false">Week</button>
-          </div>
-        </div>
-        <div id="timeline" class="timeline"></div>
-      </section>
-    </main>
-  </div>
-
-  <aside id="optimize-drawer" class="drawer" role="dialog" aria-modal="false" aria-labelledby="optimize-title" tabindex="-1" hidden>
-    <div class="drawer-head">
-      <h2 id="optimize-title">Optimize routes</h2>
-      <button id="optimize-close" type="button" class="btn btn-ghost btn-icon" aria-label="Close">&times;</button>
-    </div>
-    <div id="optimize-body" class="drawer-body"></div>
-  </aside>
-
-  <dialog id="job-dialog" class="job-dialog" aria-label="Edit job"></dialog>
+<body>
+  <div id="root"></div>
 </body>
 </html>

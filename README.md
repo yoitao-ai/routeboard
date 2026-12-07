@@ -4,14 +4,32 @@ Routeboard is a dispatch planning sandbox for pallet deliveries. It turns depot,
 
 ## Run locally
 
-Use Node.js 20 or later. The server, the dispatch UI, and the tests use only Node's built-in modules and plain browser APIs: no `npm install`, no build step, no CDN.
+Use Node.js 20 or later. The server and its tests use only Node's built-in modules: the repository root has no dependencies and no `npm install`.
 
 ```sh
 npm test
-PORT=4173 npm start
+npm start
 ```
 
-Open <http://127.0.0.1:4173>. Without `PORT`, the server listens on port 3000.
+Without `PORT`, the server listens on <http://127.0.0.1:3000>.
+
+### Dispatch console (React + TypeScript + Vite + Tailwind CSS)
+
+The dispatch UI lives in `web/` with its own `package.json`, so its dependencies never reach the server; its toolchain needs Node.js 20.19 or later. It imports the API types straight from [shared/optimizer-contract.d.ts](shared/optimizer-contract.d.ts).
+
+```sh
+npm start                          # API on http://127.0.0.1:3000
+cd web && npm install && npm run dev
+```
+
+Open the URL Vite prints. The dev server proxies `/api` to `http://127.0.0.1:3000`; set `VITE_API_TARGET` (for example `VITE_API_TARGET=http://127.0.0.1:4173 npm run dev`) when the API runs elsewhere.
+
+```sh
+cd web
+npm run typecheck                  # strict TypeScript
+npm test                           # Vitest + Testing Library
+npm run build                      # static production build in web/dist
+```
 
 ## Dispatch walkthrough
 
