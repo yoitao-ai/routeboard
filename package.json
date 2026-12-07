@@ -1,0 +1,13 @@
+{
+  "name": "routeboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A zero-dependency dispatch planning sandbox and Route Optimization API integration.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "license": "MIT"
+}
