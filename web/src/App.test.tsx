@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { App } from './App';
-import { apiError, deferred, fakeApi, health, makeState } from './testing/fixtures';
+import { contrastRatio } from './lib/colors';
+import { apiError, deferred, fakeApi, health, makeState, prepared } from './testing/fixtures';
 import type { StateResponse } from './lib/types';
 
 async function renderApp(api = fakeApi()) {
@@ -109,5 +110,74 @@ describe('dispatch console', () => {
     expect(driver).toHaveValue('driver-2');
     await user.click(within(dialog).getByRole('button', { name: 'Save job' }));
     expect(api.patch).toHaveBeenCalledWith({ jobs: [{ id: 'stop-01', assignedDriverId: 'driver-2', driverPinned: true }] });
+  });
+  it('keeps Retry reload and disables Prepare after STALE_PROPOSAL until the reload succeeds', async () => {
+    const api = fakeApi();
+    api.apply.mockRejectedValueOnce(apiError(409, 'STALE_PROPOSAL', 'Planning changed since this preview.'));
+    const { user } = await renderApp(api);
+    await user.click(screen.getByRole('button', { name: 'Optimize Routes' }));
+    await user.click(await screen.findByRole('button', { name: 'Run Local Preview' }));
+    api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'The Routeboard server could not be reached.'));
+    await user.click(await screen.findByRole('button', { name: 'Apply to Local Draft' }));
+    const drawer = screen.getByRole('dialog', { name: 'Optimize routes' });
+    const retry = await within(drawer).findByRole('button', { name: 'Retry reload' });
+    expect(within(drawer).getByRole('button', { name: 'Prepare' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Optimize Routes' }));
+    expect(api.prepare).toHaveBeenCalledTimes(1); // Reopening does not auto-prepare on stale state.
+    expect(screen.getByRole('button', { name: 'Retry reload' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry reload' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('prepare again');
+    expect(screen.queryByRole('button', { name: 'Retry reload' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Prepare' })).toBeEnabled();
+    expect(retry).not.toBeInTheDocument();
+  });
+
+  it('reloads when Prepare meets a plan another client changed, keeping Retry reload until it succeeds', async () => {
+    const newer = 'f'.repeat(64);
+    const api = fakeApi();
+    const { user } = await renderApp(api);
+    api.prepare.mockResolvedValueOnce(prepared(newer));
+    api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'The Routeboard server could not be reached.'));
+    await user.click(screen.getByRole('button', { name: 'Optimize Routes' }));
+    const drawer = screen.getByRole('dialog', { name: 'Optimize routes' });
+    const alert = await within(drawer).findByRole('alert');
+    expect(alert).toHaveTextContent('Reloading the latest planning state failed');
+    expect(within(drawer).getByRole('button', { name: 'Prepare' })).toBeDisabled();
+    api.state.mockResolvedValueOnce(makeState({ basis: newer }));
+    api.prepare.mockResolvedValueOnce(prepared(newer));
+    await user.click(within(alert).getByRole('button', { name: 'Retry reload' }));
+    expect(await within(drawer).findByRole('status')).toHaveTextContent('The latest planning state was reloaded');
+    await user.click(within(drawer).getByRole('button', { name: 'Prepare' }));
+    expect(await within(drawer).findByRole('button', { name: 'Run Local Preview' })).toBeEnabled();
+  });
+
+  it('offers Retry loading when the initial read fails', async () => {
+    const api = fakeApi();
+    api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'The Routeboard server could not be reached.'));
+    const user = userEvent.setup();
+    render(<StrictMode><App api={api} /></StrictMode>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('NETWORK_ERROR');
+    expect(api.state).toHaveBeenCalledTimes(1); // StrictMode still makes a single initial read.
+    await user.click(screen.getByRole('button', { name: 'Retry loading' }));
+    expect(await screen.findByRole('region', { name: /selectable stop markers/ })).toBeInTheDocument();
+  });
+
+  it('keeps stop markers readable and fully opaque when another driver is selected', async () => {
+    const state = makeState({}, [
+      { jobId: 'stop-01', driverId: 'driver-1', startSeconds: 32400, endSeconds: 33300, source: 'route' },
+      { jobId: 'stop-02', driverId: 'driver-2', startSeconds: 32400, endSeconds: 33300, source: 'route' },
+    ]);
+    const { user } = await renderApp(fakeApi(state));
+    await user.click(screen.getByRole('button', { name: 'Stop 1, Fernhill Pantry' }));
+    const other = screen.getByRole('button', { name: 'Stop 2, Cobalt Deli' });
+    expect(other).toHaveAttribute('data-dimmed', 'true');
+    for (const node of [other, ...other.querySelectorAll('*')]) {
+      expect(Number(node.getAttribute('opacity') ?? 1)).toBe(1);
+    }
+    expect(other).toHaveAttribute('tabindex', '0');
+    const badge = other.querySelector('circle[r="14"]')!;
+    const label = other.querySelector('text')!;
+    expect(contrastRatio(badge.getAttribute('fill')!, label.getAttribute('fill')!)).toBeGreaterThanOrEqual(4.5);
   });
 });

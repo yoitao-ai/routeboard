@@ -35,9 +35,10 @@ export function App({ api }: { api?: Api }) {
     return (
       <div className="px-4 py-8 text-center text-muted">
         {ui.loadError ? (
-          <p role="alert" className="callout callout-danger inline-block">
-            <code className="font-bold">{ui.loadError.code}</code> {ui.loadError.message}
-          </p>
+          <div role="alert" className="callout callout-danger inline-grid justify-items-center gap-2">
+            <p><code className="font-bold">{ui.loadError.code}</code> {ui.loadError.message}</p>
+            <button type="button" className="btn btn-small" onClick={() => { void controller.load(); }}>Retry loading</button>
+          </div>
         ) : 'Loading planning data...'}
       </div>
     );

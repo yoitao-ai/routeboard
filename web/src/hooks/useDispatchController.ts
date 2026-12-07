@@ -5,7 +5,9 @@
  * Every request (PATCH, Reset, Prepare, Run, Apply, Reload) goes through one exclusive lock held in a
  * synchronous store, so a second click in the same tick is rejected and a late response can never
  * overwrite newer state. Prepare, Run, and validation results are accepted only when their basis matches
- * the state on screen.
+ * the state on screen. Any sign that the server moved to another basis (STALE_PROPOSAL on Apply, or a Prepare or
+ * Run response for another basis) goes through one reload path: until GET /api/state succeeds, Prepare stays
+ * disabled and the drawer keeps Retry reload.
  */
 import { useEffect, useState } from 'react';
 import { ApiError, createApi, matchesBasis, type Api } from '../lib/api';
@@ -17,7 +19,7 @@ import type {
 export type Busy = 'save' | 'prepare' | 'run' | 'apply' | 'reload';
 export interface Selection { driverId: string | null; jobId: string | null }
 export interface Notice { id: number; kind: 'success' | 'error'; message: string; code: string | null }
-export interface FlowNotice { code: string; message: string; retry?: boolean; ok?: boolean }
+export interface FlowNotice { code: string; message: string; ok?: boolean }
 
 export interface DispatchUi {
   health: HealthResponse | null;
@@ -30,7 +32,8 @@ export interface DispatchUi {
   /** The one request in flight, or null. */
   busy: Busy | null;
   notice: Notice | null;
-  flow: { open: boolean; mode: SolverMode | null; consent: boolean; notice: FlowNotice | null };
+  /** needsReload: the state on screen is known to be stale and the last reload failed. */
+  flow: { open: boolean; mode: SolverMode | null; consent: boolean; needsReload: boolean; notice: FlowNotice | null };
 }
 
 const NO_SELECTION: Selection = { driverId: null, jobId: null };
@@ -39,7 +42,7 @@ export const SOLVER_ORDER: SolverMode[] = ['sandbox-heuristic', 'google-validate
 const INITIAL: DispatchUi = {
   health: null, state: null, loadError: null, preview: null, prepared: null, validation: null,
   selection: NO_SELECTION, busy: null, notice: null,
-  flow: { open: false, mode: null, consent: false, notice: null },
+  flow: { open: false, mode: null, consent: false, needsReload: false, notice: null },
 };
 
 const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : 'ERROR');
@@ -48,7 +51,9 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 export function createDispatchController(api: Api, publish: (ui: DispatchUi) => void) {
   let current = INITIAL;
   let noticeSeq = 0;
-  let loaded = false;
+  let loading = false;
+  /** False once the owning component unmounted: late initial responses are ignored. */
+  let mounted = true;
   const get = () => current;
   const set = (change: Partial<DispatchUi>) => {
     current = { ...current, ...change };
@@ -61,9 +66,12 @@ export function createDispatchController(api: Api, publish: (ui: DispatchUi) => 
     set({ notice: { id: ++noticeSeq, kind, message, code } });
   const notifyError = (error: unknown) => notify('error', messageOf(error), codeOf(error));
 
-  /** Replaces server state; a preview or prepare built for another basis is dropped. */
+  /** Replaces server state; a preview or prepare built for another basis is dropped. Fresh state ends a pending reload. */
   function acceptState(next: StateResponse) {
     const { preview, prepared, selection } = current;
+    if (current.flow.needsReload) {
+      setFlow({ needsReload: false, notice: { code: 'RELOADED', ok: true, message: 'The latest planning state was reloaded; prepare again to build a new preview.' } });
+    }
     const dayJobs = new Set(jobsForDay(next).map(job => job.id));
     set({
       state: next,
@@ -113,46 +121,53 @@ export function createDispatchController(api: Api, publish: (ui: DispatchUi) => 
     }
   });
 
-  function discardStale() {
-    set({ prepared: null, validation: null });
-    setFlow({ notice: { code: 'STALE_RESPONSE', message: 'Planning changed while this request was running, so its result was discarded. Prepare again.' } });
-  }
-
-  /** Reloads planning state; on failure leaves a retry notice in the drawer. Resolves true on success. */
-  async function reloadState(cause?: string) {
+  /** Reloads planning state. On failure Prepare stays disabled and the drawer offers Retry reload. */
+  async function reloadState(cause = '') {
     try {
       acceptState(await api.state());
       return true;
     } catch (error) {
-      setFlow({ notice: { code: codeOf(error), retry: true,
-        message: `${cause ? `${cause} ` : ''}Reloading the latest planning state failed: ${messageOf(error)} Retry the reload before preparing again.` } });
+      setFlow({ needsReload: true, notice: { code: codeOf(error),
+        message: `${cause}${cause ? ' ' : ''}Reloading the latest planning state failed: ${messageOf(error)} Retry the reload before preparing again.` } });
       return false;
     }
   }
+
+  /** The one stale-basis path: drop everything built on the old basis, then claim a reload only once it succeeded. */
+  async function reloadStale(code: string, cause: string) {
+    set({ preview: null, prepared: null, validation: null });
+    setFlow({ needsReload: true, notice: { code, message: cause } });
+    if (await reloadState(cause)) {
+      setFlow({ notice: { code, message: `${cause} The latest planning state was reloaded; prepare again to build a new preview.` } });
+    }
+  }
+
+  const discardStale = () =>
+    reloadStale('STALE_RESPONSE', 'Planning changed while this request was running, so its result was discarded.');
 
   async function recover(error: unknown) {
     const code = codeOf(error);
     const message = messageOf(error);
     setFlow({ notice: { code, message } });
     if (code === 'STALE_PROPOSAL') {
-      set({ preview: null, prepared: null });
-      // Claim the reload only after GET /api/state actually succeeded.
-      if (await reloadState(message)) {
-        setFlow({ notice: { code, message: `${message} The latest planning state was reloaded; prepare again to build a new preview.` } });
-      }
+      await reloadStale(code, message);
     } else if (code === 'PROPOSAL_NOT_FOUND') {
       set({ preview: null });
       setFlow({ notice: { code, message: `${message} The preview expired or was removed; run a fresh preview.` } });
     }
   }
 
-  const prepare = () => flowStep('prepare', async () => {
+  const prepare = () => {
+    if (current.flow.needsReload) return Promise.resolve(null); // Never prepare against state known to be stale.
+    return flowStep('prepare', prepareStep);
+  };
+  const prepareStep = async () => {
     set({ preview: null, validation: null });
     const prepared = await api.prepare();
     if (!matchesBasis(prepared, basis() ?? '')) return discardStale();
     set({ prepared });
     setFlow({ consent: false });
-  });
+  };
 
   const run = () => flowStep('run', async () => {
     const { prepared, flow } = current;
@@ -161,11 +176,12 @@ export function createDispatchController(api: Api, publish: (ui: DispatchUi) => 
     const request: RunRequest = flow.mode === 'google-live'
       ? { mode: 'google-live', basis: prepared.basis, authorized: true }
       : { mode: flow.mode, basis: prepared.basis };
+    // One tick authorizes one request: consume it before sending, so a failed or timed-out live run needs a fresh one.
+    setFlow({ consent: false });
     const result = await api.run(request);
     if (!matchesBasis(result, basis() ?? '')) return discardStale();
     if ('proposal' in result) set({ preview: result.proposal, validation: null, selection: NO_SELECTION });
     else set({ validation: result });
-    setFlow({ consent: false });
   });
 
   async function apply() {
@@ -181,22 +197,34 @@ export function createDispatchController(api: Api, publish: (ui: DispatchUi) => 
     if (current.flow.notice) setFlow({ open: true });
   }
 
-  const retryReload = () => flowStep('reload', async () => {
-    if (await reloadState()) setFlow({ notice: { code: 'RELOADED', ok: true, message: 'The latest planning state was reloaded; prepare again to build a new preview.' } });
-  });
+  // Success is reported by acceptState, which ends the pending reload.
+  const retryReload = () => flowStep('reload', async () => { await reloadState(); });
+
+  /** Initial health + state read. Runs once at a time; after a failure it can be called again to retry. */
+  async function load() {
+    if (loading || current.state) return;
+    loading = true;
+    set({ loadError: null });
+    try {
+      const [health, state] = await Promise.all([api.health(), api.state()]);
+      if (!mounted) return;
+      set({ health });
+      acceptState(state);
+    } catch (error) {
+      if (mounted) set({ loadError: { code: codeOf(error), message: messageOf(error) } });
+    } finally {
+      loading = false;
+    }
+  }
 
   return {
     get,
-    async load() {
-      if (loaded) return;
-      loaded = true;
-      try {
-        const [health, state] = await Promise.all([api.health(), api.state()]);
-        set({ health });
-        acceptState(state);
-      } catch (error) {
-        set({ loadError: { code: codeOf(error), message: messageOf(error) } });
-      }
+    load,
+    /** Effect body: starts the initial load and returns the unmount cleanup. StrictMode's remount re-arms it. */
+    mount() {
+      mounted = true;
+      void load();
+      return () => { mounted = false; };
     },
     select: (selection: Partial<Selection>) => set({ selection: { driverId: selection.driverId ?? null, jobId: selection.jobId ?? null } }),
     save,
@@ -214,7 +242,7 @@ export function createDispatchController(api: Api, publish: (ui: DispatchUi) => 
       setFlow({ open: true, mode: flow.mode ?? SOLVER_ORDER.find(mode => health?.solvers[mode]) ?? null });
       if (!preview && !prepared && !busy) void prepare();
     },
-    closeOptimize: () => setFlow({ open: false }),
+    closeOptimize: () => setFlow({ open: false, consent: false }),
     setSolverMode: (mode: SolverMode) => setFlow({ mode, consent: false }),
     setConsent: (consent: boolean) => setFlow({ consent }),
     prepare,
@@ -234,6 +262,6 @@ export type DispatchController = ReturnType<typeof createDispatchController>;
 export function useDispatchController(api?: Api) {
   const [ui, setUi] = useState<DispatchUi>(INITIAL);
   const [controller] = useState(() => createDispatchController(api ?? createApi(), setUi));
-  useEffect(() => { void controller.load(); }, [controller]);
+  useEffect(() => controller.mount(), [controller]);
   return { ui, controller };
 }

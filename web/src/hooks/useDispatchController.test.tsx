@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apiError, deferred, fakeApi, makeState, prepared } from '../testing/fixtures';
+import { apiError, deferred, fakeApi, health, makeState, prepared } from '../testing/fixtures';
 import { createDispatchController, type DispatchUi } from './useDispatchController';
 
 async function loaded(api = fakeApi()) {
@@ -66,7 +66,7 @@ describe('dispatch controller', () => {
     api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'Unreachable.'));
     await controller.apply();
     expect(controller.get().preview).toBeNull();
-    expect(controller.get().flow).toMatchObject({ open: true, notice: { code: 'NETWORK_ERROR', retry: true } });
+    expect(controller.get().flow).toMatchObject({ open: true, needsReload: true, notice: { code: 'NETWORK_ERROR' } });
     expect(controller.get().flow.notice?.message).not.toMatch(/was reloaded/);
     await controller.retryReload();
     expect(controller.get().flow.notice).toMatchObject({ code: 'RELOADED', ok: true });
@@ -82,5 +82,83 @@ describe('dispatch controller', () => {
     await controller.apply();
     expect(controller.get().preview).toBeNull();
     expect(controller.get().flow.notice?.message).toMatch(/run a fresh preview/);
+  });
+  it('keeps Prepare blocked after STALE_PROPOSAL until a failed reload is retried successfully', async () => {
+    const api = fakeApi();
+    api.apply.mockRejectedValueOnce(apiError(409, 'STALE_PROPOSAL', 'Planning changed since this preview.'));
+    const { controller } = await loaded(api);
+    await controller.prepare();
+    controller.setSolverMode('sandbox-heuristic');
+    await controller.run();
+    api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'Unreachable.'));
+    await controller.apply();
+    expect(controller.get().flow.needsReload).toBe(true);
+    await controller.prepare();
+    expect(api.prepare).toHaveBeenCalledTimes(1); // Blocked: never compared against the stale basis again.
+    expect(controller.get().flow.needsReload).toBe(true);
+    api.state.mockResolvedValueOnce(makeState({ basis: 'f'.repeat(64) }));
+    api.prepare.mockResolvedValueOnce(prepared('f'.repeat(64)));
+    await controller.retryReload();
+    expect(controller.get().flow).toMatchObject({ needsReload: false, notice: { code: 'RELOADED', ok: true } });
+    await controller.prepare();
+    expect(controller.get().prepared?.basis).toBe('f'.repeat(64));
+  });
+
+  it('reloads state when Prepare sees another basis, and blocks Prepare until the reload succeeds', async () => {
+    const api = fakeApi();
+    const { controller } = await loaded(api);
+    const newer = 'f'.repeat(64); // Another client changed the plan.
+    api.prepare.mockResolvedValueOnce(prepared(newer));
+    api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'Unreachable.'));
+    await controller.prepare();
+    expect(controller.get().prepared).toBeNull();
+    expect(controller.get().flow).toMatchObject({ needsReload: true, notice: { code: 'NETWORK_ERROR' } });
+    controller.openOptimize(); // Auto-prepare is blocked too.
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+    api.state.mockResolvedValueOnce(makeState({ basis: newer }));
+    api.prepare.mockResolvedValueOnce(prepared(newer));
+    await controller.retryReload();
+    expect(controller.get().state?.basis).toBe(newer);
+    await controller.prepare();
+    expect(controller.get().prepared?.basis).toBe(newer);
+  });
+
+  it('consumes the Google Live consent on send and on close, so a failed attempt needs a fresh tick', async () => {
+    const api = fakeApi();
+    api.health.mockResolvedValue(health({ 'google-live': true }));
+    api.run.mockRejectedValueOnce(apiError(504, 'GOOGLE_TIMEOUT', 'Google timed out.'));
+    const { controller } = await loaded(api);
+    await controller.prepare();
+    controller.setSolverMode('google-live');
+    controller.setConsent(true);
+    const pending = controller.run();
+    expect(controller.get().flow.consent).toBe(false); // Consumed as the request leaves.
+    await pending;
+    await controller.run();
+    expect(api.run).toHaveBeenCalledTimes(1);
+    controller.setConsent(true);
+    controller.closeOptimize();
+    expect(controller.get().flow.consent).toBe(false);
+  });
+
+  it('retries a failed initial load and ignores a late response after unmount', async () => {
+    const api = fakeApi();
+    api.state.mockRejectedValueOnce(apiError(0, 'NETWORK_ERROR', 'Unreachable.'));
+    const { controller } = await loaded(api);
+    expect(controller.get().loadError).toMatchObject({ code: 'NETWORK_ERROR' });
+    await controller.load();
+    expect(controller.get()).toMatchObject({ loadError: null, state: makeState() });
+
+    const late = deferred<ReturnType<typeof makeState>>();
+    const other = fakeApi();
+    other.state.mockReturnValueOnce(late.promise);
+    const published: DispatchUi[] = [];
+    const unmounted = createDispatchController(other, ui => published.push(ui));
+    const cleanup = unmounted.mount();
+    cleanup();
+    late.resolve(makeState());
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(unmounted.get().state).toBeNull();
+    expect(published.some(ui => ui.state)).toBe(false);
   });
 });

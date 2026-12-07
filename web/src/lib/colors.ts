@@ -7,6 +7,8 @@ export const INK = '#0F172A';
 /** Map canvas and its grid labels (AA contrast is asserted in tests). */
 export const MAP_BG = '#FBFCFD';
 export const GRID_LABEL = '#5D6878';
+/** Stop badge for markers outside the selected driver: neutral, but readable and operable (contrast asserted in tests). */
+export const DIMMED_MARKER = { fill: '#E2E8F0', stroke: '#64748B' } as const;
 
 /** Stable color per driver, keyed by the driver's position in the fleet list. */
 export function driverColors(drivers: Array<{ id: string }>) {

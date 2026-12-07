@@ -15,7 +15,7 @@ Without `PORT`, the server listens on <http://127.0.0.1:3000>.
 
 ### Dispatch console (React + TypeScript + Vite + Tailwind CSS)
 
-The dispatch UI lives in `web/` with its own `package.json`, so its dependencies never reach the server; its toolchain needs Node.js 20.19 or later. It imports the API types straight from [shared/optimizer-contract.d.ts](shared/optimizer-contract.d.ts).
+The dispatch UI lives in `web/` with its own `package.json`, so its dependencies never reach the server; its toolchain (Vite, Vitest, jsdom) needs Node.js 22.22.2 or later on the 22 LTS line, 24.15.0 or later on 24, or 26+, matching `engines` in `web/package.json`. The server itself still runs on Node.js 20. The console imports the API types straight from [shared/optimizer-contract.d.ts](shared/optimizer-contract.d.ts).
 
 ```sh
 npm start                          # API on http://127.0.0.1:3000
@@ -48,7 +48,7 @@ The UI and any custom client use the same JSON API. [Frontend API contract](docs
 
 | Operation | What it does |
 | --- | --- |
-| Fleet and setup | Adjust driver attendance and shifts, vehicle classes and loads, delivery windows, and loading times. |
+| Fleet and setup | In the UI: driver on-duty status, vehicle class, pallet capacity, shift, and per-driver loading minutes; shared loading, pickup, and unloading durations and soft cost weights; and, in the job dialog, driver assignment, pins, and locks. Delivery windows are shown read-only; update them through the API (`PATCH /api/setup` with `jobs`) or an ERP snapshot. |
 | Dispatch locks | Pin a driver, lock an arrival time, or preserve the order of selected deliveries. |
 | Local Sandbox Preview Solver | Preview a deterministic route using approximate straight-line travel. Sandbox mode works without an account or credentials. |
 | Google Route Optimization | Optionally validate the request or run a live solve using your own Google Cloud project. Live solves require explicit confirmation and may incur charges. |

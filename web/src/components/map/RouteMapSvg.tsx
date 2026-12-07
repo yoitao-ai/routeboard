@@ -3,7 +3,7 @@
  * preview proposal (dashed). Drag to pan, wheel or +/- to zoom, Fit to show every stop and route polyline.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { GRID_LABEL, MAP_BG, textOn } from '../../lib/colors';
+import { DIMMED_MARKER, GRID_LABEL, MAP_BG, textOn } from '../../lib/colors';
 import { createProjection, mapBounds, routePoints } from '../../lib/geometry';
 import { entriesByJob, jobsForDay, previewVisits } from '../../lib/planning';
 import type { Point, Proposal, StateResponse } from '../../lib/types';
@@ -83,7 +83,9 @@ export function RouteMapSvg({ state, preview, selection, colorOf, onSelect }: Pr
   };
   const select = (next: Selection) => () => { if (!dragged.current) onSelect(next); };
   const focus = selection.driverId;
-  const opacity = (driverId: string | null) => (focus && driverId !== focus ? 0.14 : 1);
+  const dimmed = (driverId: string | null) => !!focus && driverId !== focus;
+  // Only route lines fade; interactive stop markers switch to a neutral badge that keeps >= 4.5:1 text contrast.
+  const opacity = (driverId: string | null) => (dimmed(driverId) ? 0.14 : 1);
   const driverName = (id: string) => state.drivers.find(driver => driver.id === id)?.name ?? id;
 
   const grid = () => {
@@ -172,7 +174,9 @@ export function RouteMapSvg({ state, preview, selection, colorOf, onSelect }: Pr
             const visit = proposed.get(job.id);
             const owner = visit?.driverId ?? driverId;
             const selected = selection.jobId === job.id;
-            const fill = driverId ? colorOf(driverId) : '#FFFFFF';
+            const muted = dimmed(owner);
+            const fill = muted ? DIMMED_MARKER.fill : driverId ? colorOf(driverId) : '#FFFFFF';
+            const ring = muted ? DIMMED_MARKER.stroke : selected || !driverId ? INK : '#FFFFFF';
             const activate = (event: KeyboardEvent) => {
               if (event.key !== 'Enter' && event.key !== ' ') return;
               event.preventDefault();
@@ -180,12 +184,12 @@ export function RouteMapSvg({ state, preview, selection, colorOf, onSelect }: Pr
             };
             return (
               <g key={job.id} transform={`translate(${x} ${y})`} tabIndex={0} role="button" aria-label={`Stop ${index + 1}, ${job.name}`}
-                aria-pressed={selected} opacity={opacity(owner)} className="group cursor-pointer outline-none"
+                aria-pressed={selected} data-dimmed={muted || undefined} className="group cursor-pointer outline-none"
                 onClick={select({ driverId: owner, jobId: job.id })} onKeyDown={activate}>
-                {visit ? <circle r={21} fill="#FFFFFF" fillOpacity={0.6} stroke={colorOf(visit.driverId)} strokeWidth={2.5} strokeDasharray="4 3" /> : null}
-                <circle r={14} fill={fill} stroke={selected || !driverId ? INK : '#FFFFFF'} strokeWidth={selected ? 3.5 : 2}
+                {visit ? <circle r={21} fill="#FFFFFF" fillOpacity={0.6} stroke={muted ? DIMMED_MARKER.stroke : colorOf(visit.driverId)} strokeWidth={2.5} strokeDasharray="4 3" /> : null}
+                <circle r={14} fill={fill} stroke={ring} strokeWidth={selected ? 3.5 : 2}
                   className="group-focus-visible:stroke-focus group-focus-visible:[stroke-width:4]" />
-                <text y={5} textAnchor="middle" fontSize={14} fontWeight={700} fontFamily="var(--font-mono)" fill={driverId ? textOn(fill) : INK} pointerEvents="none">
+                <text y={5} textAnchor="middle" fontSize={14} fontWeight={700} fontFamily="var(--font-mono)" fill={textOn(fill)} pointerEvents="none">
                   {index + 1}
                 </text>
                 {selected ? (

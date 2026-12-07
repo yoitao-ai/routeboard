@@ -85,7 +85,7 @@ export function OptimizeDrawer({ ui, controller, colorOf }: Props) {
         {flow.notice ? (
           <div role={flow.notice.ok ? 'status' : 'alert'} className={`callout ${flow.notice.ok ? 'callout-ok' : 'callout-danger'}`}>
             <code className="rounded bg-black/5 px-1.5 py-px text-[11px] font-bold">{flow.notice.code}</code> {flow.notice.message}
-            {flow.notice.retry ? (
+            {flow.needsReload ? (
               <div className="mt-2 flex justify-end">
                 <button type="button" className="btn btn-small" disabled={!!busy} onClick={controller.retryReload}>
                   {busy === 'reload' ? 'Reloading...' : 'Retry reload'}
@@ -112,7 +112,8 @@ export function OptimizeDrawer({ ui, controller, colorOf }: Props) {
               )}
             </>
           ) : null}
-          <button type="button" className="btn justify-self-start" disabled={!!busy} onClick={controller.prepare}>
+          {flow.needsReload ? <p className="hint">Prepare is available again once the latest planning state is reloaded.</p> : null}
+          <button type="button" className="btn justify-self-start" disabled={!!busy || flow.needsReload} onClick={controller.prepare}>
             {busy === 'prepare' ? 'Preparing...' : prepared ? 'Prepare again' : 'Prepare'}
           </button>
         </section>
